@@ -1,3 +1,12 @@
 node_modules/
 .firebase/
 *.log
+
+# 안드로이드 위젯
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/google-services.json
+*.apk
+*.jks

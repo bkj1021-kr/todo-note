@@ -1,0 +1,11 @@
+<resources>
+    <color name="cover">#3d5a4c</color>
+    <color name="on_cover">#f4efdf</color>
+    <color name="paper">#fcf8ec</color>
+    <color name="ink">#26304a</color>
+    <color name="mute">#5f6473</color>
+    <color name="late">#b3372a</color>
+    <color name="box">#8f8b7d</color>
+    <color name="button">#3d5a4c</color>
+    <bool name="light">true</bool>
+</resources>
