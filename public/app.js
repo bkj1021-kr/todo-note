@@ -1,6 +1,7 @@
 import { today, addDays, dayOf, nextDue, fmtDay, parseQuick, cleanTag, toStr, REPEATS } from './logic.js';
 import { LocalStore, CloudStore } from './store.js';
 import { connect } from './cloud.js';
+import { Vault, finger, MIN, cleanPassword, newCode, createVault, openWithPassword, openWithCode, withPassword, withCode } from './vault.js';
 
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...kids) {
@@ -19,8 +20,13 @@ function h(tag, props = {}, ...kids) {
 let store, cloud = null, user = null, booting = true, cloudError = '', denied = false;
 let route = { view: 'today', arg: '', open: null };
 const VIEWS = { all: '전체', today: '오늘', upcoming: '예정', todos: '모든 할 일', notes: '노트', done: '완료한 일' };
-const get = (kind, id) => store.data[kind].get(id);
-const all = kind => [...store.data[kind]].map(([id, v]) => ({ id, kind, ...v }));
+// raw는 저장된 그대로, get과 all은 화면에 보여 줄 모습입니다. 잠겨 있는 노트는 제목과 내용이 비고 hidden이 붙습니다.
+const raw = (kind, id) => store.data[kind].get(id);
+const vault = new Vault(() => store, () => render(), e => lockFail(e));
+const get = (kind, id) => kind === 'notes' ? vault.see(id, raw(kind, id)) : raw(kind, id);
+const all = kind => [...store.data[kind].keys()].map(id => ({ id, kind, ...get(kind, id) }));
+// 닫혀 있는 폴더의 노트는 목록에 아예 나오지 않습니다.
+const listed = () => all('notes').filter(n => vault.open || !vault.folderLocked(n.folder));
 const now = () => Date.now();
 
 /* ---------- 데이터 변경 ---------- */
@@ -30,11 +36,19 @@ function addTodo(fields) {
   return id;
 }
 function addNote(fields) {
-  const id = crypto.randomUUID(), t = now();
-  store.write([{ type: 'set', kind: 'notes', id, data: { title: '', body: '', folder: '', tags: [], created: t, updated: t, ...fields } }]);
+  const id = crypto.randomUUID(), t = now(), secret = vault.folderLocked(fields.folder);
+  // 잠긴 폴더의 노트는 빈 채로 만든 뒤, 제목은 암호화해서 저장합니다.
+  store.write([{ type: 'set', kind: 'notes', id, data: { title: '', body: '', folder: '', tags: [], created: t, updated: t, ...fields, ...(secret ? { title: '', lock: 'folder' } : {}) } }]);
+  if (secret && fields.title) patch('notes', id, { title: fields.title });
   return id;
 }
-const patch = (kind, id, data) => get(kind, id) && store.write([{ type: 'patch', kind, id, data: { ...data, updated: now() } }]);
+function patch(kind, id, data) {
+  const x = raw(kind, id);
+  if (!x) return;
+  const rest = { ...data, updated: now() }, text = {};
+  if (kind === 'notes' && vault.secret(x)) for (const k of ['title', 'body']) if (k in rest) { text[k] = rest[k]; delete rest[k]; }
+  if (Object.keys(text).length) vault.write(id, text, rest); else store.write([{ type: 'patch', kind, id, data: rest }]);
+}
 
 function setDone(id, done) {
   flush();
@@ -61,9 +75,10 @@ function setDone(id, done) {
   if (done) toast(change.nextId ? `완료했어요. 다음은 ${fmtDay(get('todos', change.nextId)?.due || nextDue(t.due, t.repeat))}` : '완료했어요', '되돌리기', () => setDone(id, false));
 }
 
-function removeItem(kind, id) {
+async function removeItem(kind, id) {
   flush();
-  const saved = get(kind, id);
+  if (kind === 'notes' && get(kind, id)?.secret) await vault.jobs; // 마지막에 쓴 글까지 되돌릴 수 있게
+  const saved = raw(kind, id);
   if (!saved) return;
   closeDetail();
   store.write([{ type: 'delete', kind, id }]);
@@ -73,9 +88,30 @@ function removeItem(kind, id) {
 /* 폴더: 항목에는 폴더 이름을 적고, 빈 폴더도 남도록 folders에 따로 기록합니다. */
 const folderId = name => 'f_' + encodeURIComponent(name);
 const folderNames = () => [...new Set([...all('folders').map(f => f.name), ...all('todos').map(t => t.folder), ...all('notes').map(n => n.folder)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
-const folderSet = name => ({ type: 'set', kind: 'folders', id: folderId(name), data: { name, created: now() } });
+const folderSet = (name, more) => ({ type: 'set', kind: 'folders', id: folderId(name), data: { created: now(), ...raw('folders', folderId(name)), name, ...more } });
 const inFolder = name => [...all('todos'), ...all('notes')].filter(x => x.folder === name);
-const refile = (items, folder) => items.filter(x => get(x.kind, x.id)).map(x => ({ type: 'patch', kind: x.kind, id: x.id, data: { folder } }));
+// 폴더 때문에 잠긴 노트가 잠기지 않은 폴더로 나가면, 노트 자체의 잠금으로 바꿔 계속 잠가 둡니다.
+const refile = (items, folder, sameLock) => items.filter(x => raw(x.kind, x.id)).map(x => ({ type: 'patch', kind: x.kind, id: x.id,
+  data: { folder, ...(!sameLock && raw(x.kind, x.id).lock === 'folder' && !vault.folderLocked(folder) ? { lock: 'self' } : {}) } }));
+const putBack = items => items.filter(x => raw(x.kind, x.id)).map(x => ({ type: 'patch', kind: x.kind, id: x.id, data: { folder: x.folder, ...(x.lock && raw(x.kind, x.id).lock ? { lock: x.lock } : {}) } }));
+// 항목을 다른 폴더로 옮기고 되돌리는 함수를 돌려줍니다. 잠긴 폴더로 가는 노트는 잠급니다. 옮기지 않았으면 null
+async function moveTo(items, folder, extra = []) {
+  flush();
+  const plain = x => x.kind === 'notes' && !raw(x.kind, x.id)?.enc;
+  const sealing = vault.folderLocked(folder) ? items.filter(plain).map(x => x.id) : [];
+  if (sealing.length && !await openVault()) return null;
+  const before = items.filter(x => raw(x.kind, x.id)).map(x => ({ kind: x.kind, id: x.id, folder: raw(x.kind, x.id).folder, lock: raw(x.kind, x.id).lock || '' }));
+  const rest = refile(items.filter(x => !sealing.includes(x.id)), folder);
+  if (sealing.length) { try { await vault.lockNotes(sealing, { folder, lock: 'folder' }, [...extra, ...rest]); } catch (e) { lockFail(e); return null; } }
+  else store.write([...extra, ...rest]);
+  return async () => {
+    flush();
+    if (!sealing.length) return store.write(putBack(before));
+    if (!await openVault()) return;
+    const old = new Map(before.map(x => [x.id, x.folder]));
+    await vault.unlockNotes(sealing, id => ({ folder: old.get(id) }), putBack(before.filter(x => !sealing.includes(x.id)))).catch(lockFail);
+  };
+}
 
 let askDone = null;
 function askFolder(title, ok, initial = '') {
@@ -110,22 +146,25 @@ async function renameFolder() {
   const old = route.arg, name = await askFolder('폴더 이름 변경', '변경', old);
   if (!name) return;
   flush();
-  store.write([folderSet(name), { type: 'delete', kind: 'folders', id: folderId(old) }, ...refile(inFolder(old), name)]);
+  const { locked = false } = raw('folders', folderId(old)) || {};
+  store.write([folderSet(name, { locked }), { type: 'delete', kind: 'folders', id: folderId(old) }, ...refile(inFolder(old), name, true)]);
   goFolder(name, true);
 }
 function deleteFolder() {
   flush();
-  const name = route.arg, items = inFolder(name);
+  const name = route.arg, items = inFolder(name), back = folderSet(name);
   store.write([{ type: 'delete', kind: 'folders', id: folderId(name) }, ...refile(items, '')]);
   goFolder('', true);
-  toast(items.length ? `폴더를 지웠어요. 안에 있던 ${items.length}개는 남아 있어요` : '폴더를 지웠어요', '되돌리기', () => store.write([folderSet(name), ...refile(items, name)]));
+  toast(items.length ? `폴더를 지웠어요. 안에 있던 ${items.length}개는 남아 있어요` : '폴더를 지웠어요', '되돌리기', () => store.write([back, ...putBack(items)]));
 }
 // 폴더 모음은 전체와 노트 화면의 맨 위에 나옵니다.
 const hasShelf = () => ['all', 'notes'].includes(route.view) && !$('search').value.trim();
 function shelf() {
-  if (picking) return h('div', { className: 'shelf' }, folderNames().map(f => { const key = 'folders/' + f; return h('label', { className: 'folder' + (picking.has(key) ? ' picked' : '') }, h('b', {}, f), h('span', {}, `노트 ${all('notes').filter(n => n.folder === f).length}개`), pickbox(key, f)); }));
+  const count = f => vault.folderLocked(f) && !vault.open ? '잠김' : `노트 ${all('notes').filter(n => n.folder === f).length}개`;
+  const name = f => h('b', {}, vault.folderLocked(f) && lockIcon(), f);
+  if (picking) return h('div', { className: 'shelf' }, folderNames().map(f => { const key = 'folders/' + f; return h('label', { className: 'folder' + (picking.has(key) ? ' picked' : '') }, name(f), h('span', {}, count(f)), pickbox(key, f)); }));
   return h('div', { className: 'shelf' }, folderNames().map(f => h('a', { className: 'folder', 'data-pick': 'folders/' + f, href: hashOf({ view: 'folder', arg: f }), 'data-key': 's' + f },
-    h('b', {}, f), h('span', {}, `노트 ${all('notes').filter(n => n.folder === f).length}개`))),
+    name(f), h('span', {}, count(f)))),
     h('button', { className: 'folder new', 'data-key': 'newFolder', onclick: createFolder }, '+ 새 폴더'));
 }
 
@@ -155,24 +194,30 @@ function picked() {
   const out = { items: [], folders: [] };
   for (const key of picking) {
     const i = key.indexOf('/'), kind = key.slice(0, i), id = key.slice(i + 1);
-    if (kind === 'folders') out.folders.push(id); else if (get(kind, id)) out.items.push({ kind, id, data: get(kind, id) });
+    if (kind === 'folders') out.folders.push(id); else if (raw(kind, id)) out.items.push({ kind, id, data: raw(kind, id) });
   }
   return out;
 }
-function deletePicked() {
+async function deletePicked() {
+  const locked = picked();
+  // 잠긴 것은 열 수 있는 사람만 지울 수 있습니다.
+  if ((locked.folders.some(vault.folderLocked, vault) || locked.items.some(x => x.kind === 'notes' && vault.secret(x.data))) && !(await openVault() && picking)) return;
+  await vault.jobs;
+  if (!picking) return;
   const { items, folders } = picked(), gone = new Set(items.map(x => x.id));
-  const kept = folders.map(f => [f, inFolder(f).filter(x => !gone.has(x.id))]);
+  const kept = folders.map(f => [f, inFolder(f).filter(x => !gone.has(x.id)), folderSet(f)]);
   store.write([...items.map(x => ({ type: 'delete', kind: x.kind, id: x.id })),
     ...kept.flatMap(([f, xs]) => [{ type: 'delete', kind: 'folders', id: folderId(f) }, ...refile(xs, '')])]);
   endPick();
   toast(`${items.length + folders.length}개를 삭제했어요${kept.some(k => k[1].length) ? '. 폴더 안의 항목은 남아 있어요' : ''}`, '되돌리기', () => store.write([
-    ...items.map(x => ({ type: 'set', kind: x.kind, id: x.id, data: x.data })), ...kept.flatMap(([f, xs]) => [folderSet(f), ...refile(xs, f)])]), 10000);
+    ...items.map(x => ({ type: 'set', kind: x.kind, id: x.id, data: x.data })), ...kept.flatMap(([, xs, back]) => [back, ...putBack(xs)])]), 10000);
 }
-function movePicked(folder) {
+async function movePicked(folder) {
   const { items } = picked();
-  store.write([...(folder ? [folderSet(folder)] : []), ...refile(items, folder)]);
+  const undo = await moveTo(items, folder, folder ? [folderSet(folder)] : []);
+  if (!undo) return;
   endPick();
-  toast(folder ? `${items.length}개를 ‘${folder}’ 폴더로 옮겼어요` : `${items.length}개를 폴더에서 뺐어요`, '되돌리기', () => store.write(items.flatMap(x => refile([x], x.data.folder))), 10000);
+  toast(folder ? `${items.length}개를 ‘${folder}’ 폴더로 옮겼어요` : `${items.length}개를 폴더에서 뺐어요`, '되돌리기', undo, 10000);
 }
 function openMove() {
   const choose = (label, fn) => h('button', { type: 'button', onclick: () => { $('move').close(); fn(); } }, label);
@@ -231,7 +276,184 @@ function flush() {
   if (p) patch(p.kind, p.id, p.fields);
 }
 addEventListener('pagehide', flush);
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else render(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flush(); hiddenAt = now(); return; }
+  lockIfIdle();
+  hiddenAt = 0;
+  render();
+});
+
+/* ---------- 노트 잠금 ---------- */
+const lockIcon = () => $('lockIcon').content.cloneNode(true);
+const isTouch = () => matchMedia('(pointer: coarse)').matches;
+function lockFail(e) {
+  console.error(e);
+  toast({ 'too-long': '글이 너무 길어서 잠긴 노트로 저장하지 못했어요', unreadable: '열 수 없는 노트가 있어서 바꾸지 않았어요', closed: '잠금이 닫혀서 바꾸지 않았어요. 다시 해 주세요' }[e.message] || '잠긴 노트를 저장하지 못했어요. 다시 해 주세요');
+}
+// 열어 둔 노트를 다시 잠급니다. 쓰던 글은 먼저 저장합니다.
+function lockNow() {
+  if (!vault.open) return;
+  flush();
+  vault.lock();
+  render();
+}
+// 1분 넘게 다른 앱을 보거나 5분 동안 만지지 않으면 저절로 잠급니다.
+let usedAt = now(), hiddenAt = 0;
+for (const t of ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove']) addEventListener(t, () => { usedAt = now(); }, { capture: true, passive: true });
+function lockIfIdle() { if ((hiddenAt && now() - hiddenAt > 60000) || now() - usedAt > 300000) lockNow(); }
+setInterval(lockIfIdle, 10000);
+
+// 잠금 대화 상자. run이 { error }를 주면 다시 적게 하고, { value }를 주면 닫습니다. 취소하면 null
+let lockDone = null;
+function askLock({ title, text = '', body = [], ok = '', cancel = '취소', run }) {
+  lockDone?.(null);
+  $('lockTitle').textContent = title; $('lockText').textContent = text; $('lockError').textContent = '';
+  $('lockOk').textContent = ok; $('lockOk').hidden = !ok; $('lockOk').disabled = false; $('lockCancel').textContent = cancel;
+  $('lockBody').replaceChildren(...body);
+  if (!$('lock').open) $('lock').showModal();
+  ($('lockBody').querySelector('input') || $('lockCancel')).focus();
+  return new Promise(resolve => {
+    const done = value => { if (lockDone !== done) return; lockDone = null; $('lock').close(); $('lockBody').replaceChildren(); resolve(value); };
+    lockDone = done;
+    done.run = async () => {
+      if ($('lockOk').disabled || !ok) return;
+      $('lockOk').disabled = true; $('lockError').textContent = ''; $('lockOk').textContent = '확인 중…';
+      let r;
+      try { r = await run(name => $('lockBody').querySelector(`[name=${name}]`).value); }
+      catch (e) { console.error(e); r = { error: e.message === 'changed' ? '다른 기기에서 잠금 설정이 바뀌었어요. 닫고 다시 해 주세요.' : '저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.' }; }
+      if (lockDone !== done) return;
+      if (!r.error) return done(r.value);
+      $('lockOk').disabled = false; $('lockOk').textContent = ok; $('lockError').textContent = r.error;
+      $('lockBody').querySelector('input')?.select();
+    };
+  });
+}
+$('lock').querySelector('form').addEventListener('submit', e => { e.preventDefault(); lockDone?.run(); });
+$('lockCancel').addEventListener('click', () => lockDone?.(null));
+$('lock').addEventListener('cancel', e => { e.preventDefault(); lockDone?.(null); });
+
+// type=password 칸에서는 한글을 입력할 수 없는 키보드가 많아, 일반 칸을 점으로 가려서 씁니다.
+const secretField = (name, label) => h('label', { className: 'lockField' }, h('span', {}, label), h('input', { name, type: 'text', className: 'secret', autocomplete: 'off', autocapitalize: 'none', spellcheck: false }));
+const showSecret = () => h('label', { className: 'lockCheck' }, h('input', { type: 'checkbox', onchange: e => $('lockBody').querySelectorAll('.secret').forEach(x => x.classList.toggle('shown', e.target.checked)) }), '입력한 글자 보기');
+const lockChoice = (value, label) => h('button', { type: 'button', className: 'lockChoice', onclick: () => lockDone?.(value) }, label);
+const newPasswordError = v => [...cleanPassword(v('pw'))].length < MIN ? `${MIN}자 이상으로 정해 주세요.` : cleanPassword(v('pw')) !== cleanPassword(v('pw2')) ? '두 비밀번호가 서로 달라요.' : '';
+const PASSWORD_HINT = `숫자, 영어, 한글을 자유롭게 써서 ${MIN}자 이상으로 정해 주세요. PC와 폰에서 같은 비밀번호를 써요.`;
+
+async function showCode(ok, save) {
+  const code = newCode();
+  const copy = h('button', { type: 'button', className: 'btn', onclick: () => navigator.clipboard.writeText(code).then(() => { copy.textContent = '복사했어요'; }, () => { copy.textContent = '복사하지 못했어요'; }) }, '복사');
+  return askLock({
+    title: '복구 코드를 적어 두세요', ok,
+    text: '비밀번호를 잊었을 때 노트를 여는 유일한 방법이에요. 비밀번호와 이 코드를 모두 잃으면 잠긴 노트는 아무도 되살릴 수 없어요. 이 코드는 다시 보여 드리지 않아요.',
+    body: [h('p', { className: 'code' }, code), copy, h('label', { className: 'lockCheck' }, h('input', { type: 'checkbox', name: 'saved' }), '다른 곳에 적어 뒀어요')],
+    run: async () => $('lockBody').querySelector('[name=saved]').checked ? { value: await save(code) } : { error: '코드를 적어 둔 뒤 체크해 주세요.' },
+  });
+}
+async function setUpLock() {
+  const password = await askLock({ title: '노트 잠금 비밀번호 정하기', text: PASSWORD_HINT, ok: '다음', body: [secretField('pw', '비밀번호'), secretField('pw2', '한 번 더'), showSecret()],
+    run: async v => { const error = newPasswordError(v); return error ? { error } : { value: v('pw') }; } });
+  if (!password) return false;
+  const target = store;
+  const key = await showCode('잠금 켜기', async code => { const made = await createVault(password, code); await target.putVault(made.doc, true); return made.raw; });
+  if (!key || store !== target) return false;
+  await vault.unlock(key);
+  if (isTouch() && await finger.usable()) {
+    const how = await askLock({ title: '폰에서 여는 방법', text: '나중에 메뉴의 ‘노트 잠금 설정’에서 바꿀 수 있어요.', cancel: '나중에', body: [lockChoice('finger', '지문으로 열기'), lockChoice('password', '비밀번호로 열기')] });
+    if (how === 'finger') await addFinger(key);
+  }
+  return vault.open;
+}
+async function addFinger(key) {
+  try { await finger.add(vault.doc.kid, key); toast('이제 지문으로 열 수 있어요'); }
+  catch (e) { console.error(e); toast(e.message === 'unsupported' || e.name === 'NotSupportedError' ? '이 폰의 브라우저에서는 지문을 쓸 수 없어서 비밀번호로 열게 했어요' : '지문을 등록하지 못해서 비밀번호로 열게 했어요', null, null, 8000); }
+}
+let opening = null;
+const openVault = () => opening ||= tryOpen().catch(e => { lockFail(e); return false; }).finally(() => { opening = null; });
+async function tryOpen() {
+  if (vault.open) return true;
+  if (!vault.canUse) { toast('Google로 로그인하면 노트를 잠글 수 있어요'); return false; }
+  if (!store.ready) return false;
+  if (!vault.doc) return setUpLock();
+  const target = store, byFinger = isTouch() && finger.get(vault.doc.kid);
+  let how = byFinger ? 'finger' : '';
+  for (;;) {
+    let key = null;
+    if (how === 'finger') {
+      try { key = await finger.open(vault.doc.kid); } catch (e) { console.warn(e); }
+    } else if (how === 'forgot') {
+      key = await resetPassword();
+      if (!key) return false;
+    } else {
+      const r = await askLock({ title: '잠긴 노트 열기', ok: '열기', body: [secretField('pw', '비밀번호'), showSecret(), byFinger && lockChoice('finger', '지문으로 열기'), lockChoice('forgot', '비밀번호를 잊었어요')].filter(Boolean),
+        run: async v => { const value = await openWithPassword(vault.doc, v('pw')); return value ? { value } : { error: '비밀번호가 맞지 않아요.' }; } });
+      if (!r) return false;
+      if (typeof r === 'string') { how = r; continue; }
+      key = r;
+    }
+    if (store !== target) return false;
+    if (key) { await vault.unlock(key); usedAt = now(); return true; }
+    how = '';
+  }
+}
+const resetPassword = () => askLock({ title: '복구 코드로 열기', text: `잠금을 켤 때 적어 둔 복구 코드와 새 비밀번호(${MIN}자 이상)를 적어 주세요.`, ok: '새 비밀번호로 열기',
+  body: [h('label', { className: 'lockField' }, h('span', {}, '복구 코드'), h('input', { name: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false })), secretField('pw', '새 비밀번호'), secretField('pw2', '한 번 더'), showSecret()],
+  run: async v => {
+    const error = newPasswordError(v);
+    if (error) return { error };
+    const key = await openWithCode(vault.doc, v('code'));
+    if (!key) return { error: '복구 코드가 맞지 않아요.' };
+    await store.putVault(await withPassword(vault.doc, key, v('pw')));
+    return { value: key };
+  } });
+// 설정을 바꿀 때는 열려 있어도 비밀번호를 다시 확인합니다.
+const checkPassword = () => askLock({ title: '지금 비밀번호 확인', ok: '확인', body: [secretField('pw', '비밀번호'), showSecret()],
+  run: async v => { const value = await openWithPassword(vault.doc, v('pw')); return value ? { value } : { error: '비밀번호가 맞지 않아요.' }; } });
+async function lockSettings() {
+  closeMenu();
+  if (!vault.doc || !vault.canUse) { if (await openVault()) toast('이제 노트나 폴더에서 ‘잠그기’를 누르면 잠겨요'); return; }
+  const on = isTouch() && finger.get(vault.doc.kid), can = isTouch() && await finger.usable();
+  const what = await askLock({ title: '노트 잠금 설정', cancel: '닫기', text: can ? `이 폰에서는 ${on ? '지문으로' : '비밀번호로'} 열어요.` : '', body: [
+    can && (on ? lockChoice('noFinger', '비밀번호로 열기로 바꾸기') : lockChoice('finger', '지문으로 열기로 바꾸기')),
+    lockChoice('password', '비밀번호 바꾸기'), lockChoice('code', '복구 코드 새로 만들기')].filter(Boolean) });
+  if (!what) return;
+  if (what === 'noFinger') { finger.clear(); return toast('이제 비밀번호로 열어요'); }
+  const key = await checkPassword();
+  if (!key) return;
+  if (what === 'finger') return addFinger(key);
+  if (what === 'password') {
+    const ok = await askLock({ title: '새 비밀번호 정하기', text: PASSWORD_HINT, ok: '바꾸기', body: [secretField('pw', '새 비밀번호'), secretField('pw2', '한 번 더'), showSecret()],
+      run: async v => { const error = newPasswordError(v); if (error) return { error }; await store.putVault(await withPassword(vault.doc, key, v('pw'))); return { value: true }; } });
+    if (ok) toast('비밀번호를 바꿨어요');
+  } else if (await showCode('이 코드로 바꾸기', async code => { await store.putVault(await withCode(vault.doc, key, code)); return true; })) toast('복구 코드를 바꿨어요. 예전 코드는 쓸 수 없어요');
+}
+async function toggleNoteLock(id) {
+  flush();
+  if (!await openVault() || !raw('notes', id)) return;
+  const locked = vault.secret(raw('notes', id));
+  try {
+    if (locked) await vault.unlockNotes([id]); else await vault.lockNotes([id], { lock: 'self' });
+    toast(locked ? '잠금을 없앴어요' : '노트를 잠갔어요. ‘지금 잠그기’를 누르거나 잠시 뒤면 닫혀요', '되돌리기', () => toggleNoteLock(id));
+  } catch (e) { lockFail(e); }
+}
+async function toggleFolderLock(name) {
+  flush();
+  if (!await openVault()) return;
+  const locked = vault.folderLocked(name), notes = inFolder(name).filter(x => x.kind === 'notes');
+  const change = [folderSet(name, { locked: !locked })];
+  try {
+    // 노트마다 따로 건 잠금은 폴더의 잠금을 없애도 그대로 둡니다.
+    if (locked) await vault.unlockNotes(notes.filter(n => n.lock !== 'self').map(n => n.id), {}, change);
+    else await vault.lockNotes(notes.map(n => n.id), { lock: 'folder' }, change);
+    toast(locked ? '폴더의 잠금을 없앴어요' : '폴더를 잠갔어요. ‘지금 잠그기’를 누르거나 잠시 뒤면 닫혀요', '되돌리기', () => toggleFolderLock(name));
+  } catch (e) { lockFail(e); }
+}
+$('lockFolder').addEventListener('click', () => toggleFolderLock(route.arg));
+const lockedPanel = (title, text) => h('div', { className: 'lockedPanel' }, lockIcon(), h('b', {}, title), h('p', {}, text), h('button', { className: 'btn primary', 'data-key': 'openVault', onclick: openVault }, '열기'));
+function renderVault() {
+  keepFocus($('vaultBox'), () => $('vaultBox').replaceChildren(...(!vault.canUse || booting || denied ? [] : [
+    vault.open && h('button', { className: 'btn', 'data-key': 'lockNow', onclick: () => { closeMenu(); lockNow(); toast('잠갔어요'); } }, lockIcon(), '지금 잠그기'),
+    h('button', { className: 'btn', 'data-key': 'lockSet', onclick: lockSettings }, vault.doc ? '노트 잠금 설정' : '노트 잠금 켜기')].filter(Boolean))));
+}
 
 /* ---------- 이동 ---------- */
 const hashOf = r => `#${r.view}${r.arg ? '/' + encodeURIComponent(r.arg) : ''}${r.open ? `?open=${r.open.kind}:${r.open.id}` : ''}`;
@@ -245,6 +467,8 @@ function parseHash() {
   return { view: ok ? view : 'today', arg: ok ? name : '', open: m ? { kind: m[1], id: m[2] } : null };
 }
 function openItem(kind, id) {
+  const x = get(kind, id);
+  if (x?.hidden) return vault.open ? toast('이 노트는 지금 열 수 없어요') : openVault().then(ok => { if (ok && !get(kind, id)?.hidden) openItem(kind, id); });
   const inDetail = !!route.open;
   const url = hashOf({ ...route, open: { kind, id } });
   if (inDetail) history.replaceState(history.state, '', url); else history.pushState({ detail: true }, '', url);
@@ -266,7 +490,7 @@ function onRoute() {
   const o = before.open;
   if (o?.kind === 'notes' && o.id !== route.open?.id) {
     const n = get('notes', o.id);
-    if (n && !n.title.trim() && !n.body.trim() && !linkedTodos(o.id).length) store.write([{ type: 'delete', kind: 'notes', id: o.id }]);
+    if (n && !n.hidden && !n.title.trim() && !n.body.trim() && !linkedTodos(o.id).length) store.write([{ type: 'delete', kind: 'notes', id: o.id }]);
   }
   render();
 }
@@ -296,7 +520,7 @@ const byNew = (a, b) => b.updated - a.updated;
 const linkedTodos = noteId => all('todos').filter(t => t.noteIds?.includes(noteId));
 
 function groups() {
-  const todos = all('todos'), notes = all('notes').sort(byNew);
+  const todos = all('todos'), notes = listed().sort(byNew);
   const open = todos.filter(t => !t.done).sort(byDue), done = todos.filter(t => t.done).sort((a, b) => b.doneAt - a.doneAt);
   const d = today(), q = $('search').value.trim().toLowerCase();
   const split = list => [
@@ -334,7 +558,7 @@ function checkbox(t) {
   return h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: t.done, 'aria-label': `${t.title || '제목 없음'} 완료`, 'data-key': 'c' + t.id, onchange: e => setDone(t.id, e.target.checked) }));
 }
 // 책갈피는 노트 순서가 바뀌지 않도록 수정 시각(updated)을 건드리지 않습니다.
-const bookmark = n => h('button', { className: 'mark', 'data-key': 'm' + n.id, 'aria-pressed': String(!!n.marked), 'aria-label': `${n.title || '제목 없음'} 책갈피`, title: n.marked ? '책갈피 빼기' : '책갈피 꽂기',
+const bookmark = n => h('button', { className: 'mark', 'data-key': 'm' + n.id, 'aria-pressed': String(!!n.marked), 'aria-label': `${n.hidden ? '잠긴 노트' : n.title || '제목 없음'} 책갈피`, title: n.marked ? '책갈피 빼기' : '책갈피 꽂기',
   onclick: () => get('notes', n.id) && store.write([{ type: 'patch', kind: 'notes', id: n.id, data: { marked: !n.marked } }]) });
 function row(x, extra, pick) {
   const isNote = x.kind === 'notes', d = today(), meta = [];
@@ -346,12 +570,12 @@ function row(x, extra, pick) {
   } else meta.push(h('span', {}, fmtDay(toStr(new Date(x.updated)))));
   if (x.folder) meta.push(h('span', {}, x.folder));
   for (const t of x.tags || []) meta.push(h('span', {}, '#' + t));
-  const body = isNote ? x.body.trim().replace(/\s+/g, ' ').slice(0, 140) : '';
+  const body = isNote && !x.secret ? x.body.trim().replace(/\s+/g, ' ').slice(0, 140) : '';
   const key = `${x.kind}/${x.id}`;
   return h('li', { className: `${pick ? 'choosing' : ''} ${pick && picking.has(key) ? 'picked' : ''} ${isNote ? 'note' : ''} ${x.done ? 'done' : ''} ${route.open?.id === x.id ? 'sel' : ''}` },
-    pick ? h('label', { className: 'check' }, pickbox(key, x.title)) : isNote ? bookmark(x) : checkbox(x),
+    pick ? h('label', { className: 'check' }, pickbox(key, x.hidden ? '잠긴 노트' : x.title)) : isNote ? bookmark(x) : checkbox(x),
     h('button', { className: 'row', 'data-key': 'r' + x.id, 'data-pick': extra ? null : key, 'aria-pressed': pick ? String(picking.has(key)) : null, onclick: () => pick ? togglePick(key) : openItem(x.kind, x.id) },
-      h('b', {}, x.title || (isNote && body ? body.slice(0, 40) : '제목 없음')), body && x.title && h('span', { className: 'snip' }, body), meta.length ? h('span', { className: 'meta' }, meta) : null),
+      h('b', {}, x.secret && lockIcon(), x.hidden ? (x.bad && vault.open ? '열 수 없는 노트' : '잠긴 노트') : x.title || (isNote && body ? body.slice(0, 40) : '제목 없음')), body && x.title && h('span', { className: 'snip' }, body), meta.length ? h('span', { className: 'meta' }, meta) : null),
     extra);
 }
 const rows = (items, extra) => h('ul', { className: 'rows' + (items[0].kind === 'notes' ? ' notes' : '') }, items.map(x => row(x, extra?.(x), picking && !extra)));
@@ -364,6 +588,7 @@ function keepFocus(box, draw) {
 
 function render() {
   if (!store) return;
+  vault.watch();
   const waiting = booting || !store.ready;
   document.body.dataset.view = route.view;
   $('title').textContent = VIEWS[route.view] || (route.view === 'tag' ? '#' : '') + route.arg;
@@ -372,39 +597,43 @@ function render() {
   $('newNote').hidden = !['all', 'notes', 'folder'].includes(route.view);
   $('searchBtn').hidden = false;
   $('searchBtn').setAttribute('aria-expanded', String(!$('search').hidden));
-  $('folderBar').hidden = route.view !== 'folder' || waiting;
+  const closed = route.view === 'folder' && vault.folderLocked(route.arg) && !vault.open;
+  $('folderBar').hidden = route.view !== 'folder' || waiting || closed;
+  $('lockFolder').hidden = !vault.canUse;
+  $('lockFolder').textContent = vault.folderLocked(route.arg) ? '잠금 없애기' : '잠그기';
   renderPick(waiting);
   $('newNote').disabled = $('quickText').disabled = waiting;
   renderNav();
   renderAccount();
+  renderVault();
   keepFocus($('list'), () => {
     if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, denied ? '이 앱은 주인의 계정만 쓸 수 있어요. 메뉴에서 로그아웃한 뒤 다른 계정으로 로그인해 주세요.' : '불러오는 중…'));
     let gs = groups().filter(g => g[1].length);
     if (!gs.length && hasShelf() && folderNames().length) gs = [[route.view === 'all' ? '노트' : '모든 노트', []]]; // 폴더만 있을 때도 선택 버튼이 보이게
     const todayEmpty = route.view === 'today' && !$('search').value.trim() && !gs.some(g => g[1][0].kind === 'todos');
     const empty = h('p', { className: 'empty' }, $('search').value.trim() ? '검색 결과가 없어요.' : EMPTY[route.view]);
-    const top = hasShelf() ? [shelf()] : [];
-    $('list').replaceChildren(...top, ...(todayEmpty || !gs.length ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
+    const top = hasShelf() ? [shelf()] : closed && !$('search').value.trim() ? [lockedPanel('잠긴 폴더예요', '열면 이 폴더의 노트를 볼 수 있어요.')] : [];
+    $('list').replaceChildren(...top, ...(todayEmpty || (!gs.length && !(closed && top.length)) ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
   });
   renderDetail(waiting);
 }
 
 function tally(key) {
   const m = new Map();
-  for (const x of [...all('todos').filter(t => !t.done), ...all('notes')]) for (const v of [x[key]].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
+  for (const x of [...all('todos').filter(t => !t.done), ...listed()]) for (const v of [x[key]].flat()) if (v) m.set(v, (m.get(v) || 0) + 1);
   if (key === 'folder') for (const f of folderNames()) if (!m.has(f)) m.set(f, 0);
   if (route.view === (key === 'tags' ? 'tag' : 'folder') && !m.has(route.arg)) m.set(route.arg, 0);
   return [...m].sort((a, b) => a[0].localeCompare(b[0], 'ko'));
 }
 function renderNav() {
   const d = today(), open = all('todos').filter(t => !t.done);
-  const n = { today: open.filter(t => t.due && t.due <= d).length, upcoming: open.filter(t => t.due > d).length, todos: open.length, notes: store.data.notes.size };
+  const n = { today: open.filter(t => t.due && t.due <= d).length, upcoming: open.filter(t => t.due > d).length, todos: open.length, notes: listed().length };
   const link = (view, arg, label, count) => h('a', { href: hashOf({ view, arg }), 'data-key': view + arg, 'data-view': view, 'aria-current': route.view === view && route.arg === arg ? 'page' : null }, h('span', {}, label), count ? h('span', { className: 'n' }, String(count)) : null);
   const folders = tally('folder'), tags = tally('tags');
   keepFocus($('nav'), () => $('nav').replaceChildren(
     ...Object.entries(VIEWS).map(([v, l]) => link(v, '', l, n[v])),
     h('div', { className: 'navh' }, h('h2', {}, '폴더'), h('button', { 'data-key': 'navNew', 'aria-label': '새 폴더 만들기', onclick: createFolder }, '+ 추가')),
-    ...folders.map(([f, c]) => link('folder', f, f, c)),
+    ...folders.map(([f, c]) => { const a = link('folder', f, f, c); if (vault.folderLocked(f)) a.firstChild.prepend(lockIcon()); return a; }),
     ...(tags.length ? [h('h2', {}, '태그'), ...tags.map(([t, c]) => link('tag', t, '#' + t, c))] : [])));
   keepFocus($('tabs'), () => $('tabs').replaceChildren(link('all', '', '전체'), link('today', '', '오늘'), link('todos', '', '할 일'), link('notes', '', '노트')));
 }
@@ -426,6 +655,11 @@ function renderDetail(waiting) {
   }
   document.body.classList.toggle('open', !!item);
   if (!item) { shown = null; $('detail').replaceChildren(); return; }
+  if (item.hidden) {
+    shown = null;
+    if (!$('detail').querySelector('.lockedPanel')) $('detail').replaceChildren(h('div', { className: 'bar' }, h('button', { className: 'icon', 'aria-label': '목록으로 돌아가기', onclick: closeDetail }, '←')), lockedPanel('잠긴 노트예요', '열면 제목과 내용을 볼 수 있어요.'));
+    return;
+  }
   const key = o.kind + o.id;
   if (shown?.key !== key) { shown = { key, sync: buildDetail(o.kind, o.id) }; $('detail').scrollTop = 0; }
   shown.sync(item);
@@ -448,10 +682,10 @@ function buildDetail(kind, id) {
   } }, Object.entries(REPEATS).map(([v, l]) => h('option', { value: v }, l)));
   const NEW = '\n'; // 폴더 이름에는 들어갈 수 없는 값
   const folder = h('select', { id: 'fFolder', onchange: async () => {
-    if (folder.value !== NEW) return patch(kind, id, { folder: folder.value });
-    folder.value = get(kind, id).folder;
-    const name = await createFolder();
-    if (name) patch(kind, id, { folder: name });
+    let name = folder.value;
+    if (name === NEW) { folder.value = get(kind, id).folder; name = await createFolder(); if (!name) return; }
+    if (kind === 'notes' && (vault.secret(raw(kind, id)) || vault.folderLocked(name))) { await moveTo([{ kind, id }], name); render(); }
+    else patch(kind, id, { folder: name });
   } });
   let drawn = '';
   const tagInput = h('input', { id: 'fTag', placeholder: '태그 추가', autocomplete: 'off', enterkeyhint: 'done', onchange: addTag, onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTag(); } } });
@@ -473,15 +707,15 @@ function buildDetail(kind, id) {
   const isLinked = x => isNote ? x.noteIds?.includes(id) : get(kind, id)?.noteIds?.includes(x.id);
   const finder = h('input', { placeholder: isNote ? '할 일을 찾거나 새로 만들기' : '노트를 찾거나 새로 만들기', 'aria-label': isNote ? '연결할 할 일' : '연결할 노트', autocomplete: 'off', oninput: drawPick, onfocus: drawPick,
     onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (finder.value.trim()) createLinked(); } } });
-  function createLinked() {
+  async function createLinked() {
     const { title: t, tags } = parseQuick(finder.value), f = get(kind, id).folder;
-    if (!t) return;
+    if (!t || (!isNote && vault.folderLocked(f) && !await openVault())) return;
     if (isNote) addTodo({ title: t, tags, folder: f, noteIds: [id] }); else setLink(addNote({ title: t, tags, folder: f }), true);
     finder.value = ''; pick.hidden = true;
   }
   function drawPick() {
     const q = finder.value.trim().toLowerCase();
-    const hits = all(other).filter(x => !x.done && !isLinked(x) && (x.title || x.body || '').toLowerCase().includes(q)).sort(byNew).slice(0, 5);
+    const hits = all(other).filter(x => !x.done && !x.hidden && !isLinked(x) && (x.title || x.body || '').toLowerCase().includes(q)).sort(byNew).slice(0, 5);
     pick.replaceChildren(...hits.map(x => h('button', { type: 'button', onclick: () => { setLink(x.id, true); finder.value = ''; pick.hidden = true; } }, x.title || x.body?.slice(0, 40) || '제목 없음')),
       ...(q ? [h('button', { type: 'button', onclick: createLinked }, `‘${finder.value.trim()}’ 새로 만들기`)] : []));
     pick.hidden = !pick.children.length;
@@ -489,9 +723,10 @@ function buildDetail(kind, id) {
   const links = h('div', { className: 'links', onfocusout: e => { if (!links.contains(e.relatedTarget)) setTimeout(() => { if (!links.contains(document.activeElement)) pick.hidden = true; }, 150); } },
     h('span', { className: 'lab' }, isNote ? '연결된 할 일' : '연결된 노트'), linked, finder, pick);
 
+  const lockBtn = isNote && h('button', { className: 'btn', onclick: () => toggleNoteLock(id) });
   const field = (label, el, forId) => [h('label', { htmlFor: forId }, label), el];
   $('detail').replaceChildren(
-    h('div', { className: 'bar' }, h('button', { className: 'icon', 'aria-label': '목록으로 돌아가기', onclick: closeDetail }, '←'), h('button', { className: 'btn danger', onclick: () => removeItem(kind, id) }, '삭제'),
+    h('div', { className: 'bar' }, h('button', { className: 'icon', 'aria-label': '목록으로 돌아가기', onclick: closeDetail }, '←'), lockBtn, h('button', { className: 'btn danger', onclick: () => removeItem(kind, id) }, '삭제'),
       isNote && h('button', { className: 'btn primary', onclick: closeDetail }, '완료')),
     h('div', { className: 'headline' }, !isNote && check, title), ...(body ? [body] : []), ...(isNote ? [links] : []),
     h('div', { className: 'fields' }, ...(isNote ? [] : [...field('마감일', due, 'fDue'), ...field('반복', repeat, 'fRepeat')]), ...field('폴더', folder, 'fFolder'), ...field('태그', chips, 'fTag')),
@@ -500,6 +735,11 @@ function buildDetail(kind, id) {
   return item => {
     setValue(title, 'title', item.title);
     if (body) setValue(body, 'body', item.body);
+    if (isNote) {
+      // 폴더 때문에 잠긴 노트는 폴더에서 잠금을 없앱니다.
+      lockBtn.hidden = !vault.canUse || vault.folderLocked(item.folder);
+      lockBtn.textContent = item.secret ? '잠금 없애기' : '잠그기';
+    }
     if (!isNote) {
       keepFocus(check, () => check.replaceChildren(checkbox({ id, ...item })));
       setValue(due, 'due', item.due); repeat.value = item.repeat;
@@ -531,10 +771,12 @@ $('quick').addEventListener('submit', e => {
   if (route.view === 'today' && due !== today()) toast(due ? `${fmtDay(due)} 할 일로 추가했어요` : '모든 할 일에 추가했어요');
   if (route.view === 'upcoming' && !(due > today())) toast('모든 할 일에 추가했어요');
 });
-$('newNote').addEventListener('click', () => {
+async function newNote() {
+  if (route.view === 'folder' && vault.folderLocked(route.arg) && !vault.open && !await openVault()) return;
   openItem('notes', addNote({ folder: route.view === 'folder' ? route.arg : '', tags: route.view === 'tag' ? [route.arg] : [] }));
   $('detail').querySelector('.ttl').focus();
-});
+}
+$('newNote').addEventListener('click', newNote);
 $('search').addEventListener('input', render);
 function toggleSearch() {
   $('search').hidden = !$('search').hidden;
@@ -561,7 +803,7 @@ function closeMenu() {
 $('scrim').addEventListener('click', () => closeMenu());
 $('side').addEventListener('click', e => { if (e.target.closest('a')) closeMenu(); });
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.isComposing || $('ask').open || $('move').open) return;
+  if (e.key !== 'Escape' || e.isComposing || $('ask').open || $('move').open || $('lock').open) return;
   if (document.body.classList.contains('menu')) closeMenu();
   else if (picking) endPick();
   else if (document.activeElement === $('search')) toggleSearch();
@@ -588,15 +830,17 @@ async function logOut() {
   const local = new LocalStore(() => {});
   local.close();
   try {
+    await vault.jobs;
     const sent = denied || (await cloud.allSent() && local.isEmpty());
     if (!sent && !confirm('아직 서버에 올라가지 않은 내용이 있어요. 지금 로그아웃하면 그 내용은 사라져요. 그래도 로그아웃할까요?')) return;
     const keep = denied; // 허용되지 않은 계정이면 이 기기에만 있는 글은 남겨 둡니다.
     await cloud.signOut();
+    finger.clear();
     if (!keep) local.clear();
   } catch (e) { console.error(e); toast('로그아웃하지 못했어요. 다시 시도해 주세요'); }
   finally { leaving = false; render(); }
 }
-function useStore(next) { store?.close(); store = next; }
+function useStore(next) { vault.lock(); lockDone?.(null); store?.close(); store = next; }
 function cloudFail(e) {
   console.error(e);
   if (e.code === 'permission-denied') denied = true;

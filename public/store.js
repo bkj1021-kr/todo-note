@@ -1,5 +1,5 @@
 // 저장소. LocalStore(이 기기)와 CloudStore(Firestore)는 같은 메서드를 가집니다.
-export const KINDS = ['todos', 'notes', 'folders'];
+export const KINDS = ['todos', 'notes', 'folders', 'vault'];
 const KEY = 'todo-note-data';
 
 function apply(data, ops) {
@@ -72,6 +72,17 @@ export class CloudStore {
     batch.commit().catch(e => { for (const o of ops) this.fresh.delete(o.kind + '/' + o.id); this.onError(e); });
     // 스냅샷을 기다리지 않고 바로 화면에 반영합니다. 새 노트가 곧바로 열리려면 필요합니다.
     apply(this.data, ops);
+    this.onChange();
+  }
+  // 잠금 정보. 다른 기기에서 만든 것을 덮어쓰면 노트를 열 수 없게 되므로 서버의 것을 확인하고 저장합니다.
+  async putVault(data, isNew) {
+    const ref = this.fs.doc(this.col('vault'), 'main');
+    await this.fs.runTransaction(this.db, async t => {
+      const old = await t.get(ref);
+      if (isNew ? old.exists() : old.data()?.kid !== data.kid) throw new Error('changed');
+      t.set(ref, data);
+    });
+    this.data.vault.set('main', data);
     this.onChange();
   }
   status() {

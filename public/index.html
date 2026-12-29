@@ -20,6 +20,7 @@
     <label><input type="radio" name="theme" value="light"><span>밝게</span></label>
     <label><input type="radio" name="theme" value="dark"><span>어둡게</span></label>
   </fieldset>
+  <div id="vaultBox"></div>
   <div id="account"></div>
 </aside>
 <main id="main">
@@ -32,6 +33,7 @@
     <button id="newNote" class="btn primary">새 노트</button>
   </header>
   <div id="folderBar" hidden>
+    <button id="lockFolder" class="btn"></button>
     <button id="renameFolder" class="btn">이름 변경</button>
     <button id="deleteFolder" class="btn danger">폴더 삭제</button>
   </div>
@@ -63,6 +65,16 @@
   <div id="moveList"></div>
   <div class="acts"><button id="moveCancel" class="btn">취소</button></div>
 </dialog>
+<dialog id="lock" aria-labelledby="lockTitle">
+  <form method="dialog">
+    <h2 id="lockTitle"></h2>
+    <p id="lockText"></p>
+    <div id="lockBody"></div>
+    <p id="lockError" role="alert"></p>
+    <div class="acts"><button type="button" id="lockCancel" class="btn">취소</button><button class="btn primary" id="lockOk"></button></div>
+  </form>
+</dialog>
+<template id="lockIcon"><svg class="lockIcon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg></template>
 <template id="pickIcon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m8 12.2 2.8 2.8L16 9.5"/></svg></template>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
