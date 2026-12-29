@@ -120,6 +120,8 @@ function deleteFolder() {
   goFolder('', true);
   toast(items.length ? `폴더를 지웠어요. 안에 있던 ${items.length}개는 남아 있어요` : '폴더를 지웠어요', '되돌리기', () => store.write([folderSet(name), ...refile(items, name)]));
 }
+// 폴더 모음은 전체와 노트 화면의 맨 위에 나옵니다.
+const hasShelf = () => ['all', 'notes'].includes(route.view) && !$('search').value.trim();
 function shelf() {
   if (picking) return h('div', { className: 'shelf' }, folderNames().map(f => { const key = 'folders/' + f; return h('label', { className: 'folder' + (picking.has(key) ? ' picked' : '') }, h('b', {}, f), h('span', {}, `노트 ${all('notes').filter(n => n.folder === f).length}개`), pickbox(key, f)); }));
   return h('div', { className: 'shelf' }, folderNames().map(f => h('a', { className: 'folder', 'data-pick': 'folders/' + f, href: hashOf({ view: 'folder', arg: f }), 'data-key': 's' + f },
@@ -147,7 +149,7 @@ function togglePick(key) { if (!picking.delete(key)) picking.add(key); render();
 const pickbox = (key, name) => h('input', { type: 'checkbox', className: 'pickbox', checked: picking.has(key), 'aria-label': `${name || '제목 없음'} 선택`, 'data-key': 'p' + key, onchange: () => togglePick(key) });
 function pickable() {
   const keys = groups().flatMap(g => g[1]).map(x => `${x.kind}/${x.id}`);
-  return route.view === 'notes' && !$('search').value.trim() ? [...folderNames().map(f => 'folders/' + f), ...keys] : keys;
+  return hasShelf() ? [...folderNames().map(f => 'folders/' + f), ...keys] : keys;
 }
 function picked() {
   const out = { items: [], folders: [] };
@@ -359,11 +361,11 @@ function render() {
   renderAccount();
   keepFocus($('list'), () => {
     if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, denied ? '이 앱은 주인의 계정만 쓸 수 있어요. 메뉴에서 로그아웃한 뒤 다른 계정으로 로그인해 주세요.' : '불러오는 중…'));
-    const bare = route.view === 'notes' && !$('search').value.trim() && folderNames().length; // 노트 없이 폴더만 있을 때
-    const gs = groups().filter(g => g[1].length || bare);
+    let gs = groups().filter(g => g[1].length);
+    if (!gs.length && hasShelf() && folderNames().length) gs = [[route.view === 'all' ? '노트' : '모든 노트', []]]; // 폴더만 있을 때도 선택 버튼이 보이게
     const todayEmpty = route.view === 'today' && !$('search').value.trim() && !gs.some(g => g[1][0].kind === 'todos');
     const empty = h('p', { className: 'empty' }, $('search').value.trim() ? '검색 결과가 없어요.' : EMPTY[route.view]);
-    const top = route.view === 'notes' && !$('search').value.trim() ? [shelf()] : [];
+    const top = hasShelf() ? [shelf()] : [];
     $('list').replaceChildren(...top, ...(todayEmpty || !gs.length ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
   });
   renderDetail(waiting);
