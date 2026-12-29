@@ -2,7 +2,7 @@
   "name": "할 일과 노트",
   "short_name": "할 일·노트",
   "lang": "ko",
-  "start_url": "./#today",
+  "start_url": "./#all",
   "scope": "./",
   "display": "standalone",
   "background_color": "#3d5a4c",

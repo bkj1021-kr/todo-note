@@ -18,8 +18,8 @@ function h(tag, props = {}, ...kids) {
 
 /* ---------- 상태 ---------- */
 let store, cloud = null, user = null, booting = true, cloudError = '', denied = false;
-let route = { view: 'today', arg: '', open: null };
-const VIEWS = { all: '전체', today: '오늘', upcoming: '예정', todos: '모든 할 일', notes: '노트', done: '완료한 일' };
+let route = { view: 'all', arg: '', open: null };
+const VIEWS = { all: '전체', todos: '할 일', notes: '노트' };
 // raw는 저장된 그대로, get과 all은 화면에 보여 줄 모습입니다. 잠겨 있는 노트는 제목과 내용이 비고 hidden이 붙습니다.
 const raw = (kind, id) => store.data[kind].get(id);
 const vault = new Vault(() => store, () => render(), e => lockFail(e));
@@ -527,7 +527,7 @@ function parseHash() {
   const ok = VIEWS[view] || ((view === 'folder' || view === 'tag') && arg);
   let name = '';
   try { name = decodeURIComponent(arg); } catch { /* 잘못된 주소 */ }
-  return { view: ok ? view : 'today', arg: ok ? name : '', open: m ? { kind: m[1], id: m[2] } : null };
+  return { view: ok ? view : 'all', arg: ok ? name : '', open: m ? { kind: m[1], id: m[2] } : null };
 }
 function openItem(kind, id) {
   const x = get(kind, id);
@@ -547,7 +547,7 @@ function onRoute() {
   const before = route;
   route = parseHash();
   if (!history.state?.pick) picking = null;
-  if (before.view !== route.view || before.arg !== route.arg) { $('search').value = ''; $('search').hidden = true; $('main').scrollTop = 0; $('quickDue').value = route.view === 'today' ? today() : ''; }
+  if (before.view !== route.view || before.arg !== route.arg) { $('search').value = ''; $('search').hidden = true; $('main').scrollTop = 0; $('quickDue').value = ''; }
   closeMenu();
   // 아무것도 쓰지 않은 새 노트는 남기지 않습니다.
   const o = before.open;
@@ -595,16 +595,9 @@ function groups() {
     return [['할 일', open.filter(hit)], ['노트', notes.filter(hit)], ['완료한 일', done.filter(hit)]];
   }
   switch (route.view) {
-    case 'today': return [...split(open).slice(0, 2), ['최근 노트', notes.slice(0, 4)]];
-    case 'upcoming': {
-      const days = new Map();
-      for (const t of open) if (t.due > d) days.set(t.due, [...(days.get(t.due) || []), t]);
-      return [...days].map(([k, v]) => [fmtDay(k), v]);
-    }
     case 'todos': return split(open);
     case 'all': return [...split(open), ['노트', notes]];
     case 'notes': return [['모든 노트', notes]];
-    case 'done': return [['완료한 일', done]];
     default: {
       const f = route.view === 'folder' ? x => x.folder === route.arg : x => x.tags?.includes(route.arg);
       return [['할 일', open.filter(f)], ['노트', notes.filter(f)], ['완료한 일', done.filter(f)]];
@@ -613,8 +606,8 @@ function groups() {
 }
 const EMPTY = {
   all: '아직 할 일과 노트가 없어요. 위에서 하나 추가해 보세요.',
-  today: '오늘 할 일이 없어요. 위에서 하나 추가해 보세요.', upcoming: '예정된 일이 없어요.', todos: '할 일이 없어요. 위에서 하나 추가해 보세요.',
-  notes: '아직 노트가 없어요. ‘새 노트’를 눌러 시작하세요.', done: '완료한 일이 여기에 모여요.', folder: '이 폴더는 비어 있어요.', tag: '이 태그를 쓴 항목이 없어요.',
+  todos: '할 일이 없어요. 위에서 하나 추가해 보세요.',
+  notes: '아직 노트가 없어요. ‘새 노트’를 눌러 시작하세요.', folder: '이 폴더는 비어 있어요.', tag: '이 태그를 쓴 항목이 없어요.',
 };
 
 function checkbox(t) {
@@ -656,7 +649,7 @@ function render() {
   document.body.dataset.view = route.view;
   $('title').textContent = VIEWS[route.view] || (route.view === 'tag' ? '#' : '') + route.arg;
   // 할 일 화면에는 할 일 입력만, 노트 화면에는 새 노트만, 전체 화면에는 둘 다 보여 줍니다.
-  $('quick').hidden = !$('search').hidden || !['all', 'today', 'upcoming', 'todos', 'tag'].includes(route.view);
+  $('quick').hidden = !$('search').hidden || !['all', 'todos', 'tag'].includes(route.view);
   $('newNote').hidden = !['all', 'notes', 'folder'].includes(route.view);
   $('searchBtn').hidden = false;
   $('searchBtn').setAttribute('aria-expanded', String(!$('search').hidden));
@@ -673,10 +666,9 @@ function render() {
     if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, denied ? '이 앱은 주인의 계정만 쓸 수 있어요. 메뉴에서 로그아웃한 뒤 다른 계정으로 로그인해 주세요.' : '불러오는 중…'));
     let gs = groups().filter(g => g[1].length);
     if (!gs.length && hasShelf() && folderNames().length) gs = [[route.view === 'all' ? '노트' : '모든 노트', []]]; // 폴더만 있을 때도 선택 버튼이 보이게
-    const todayEmpty = route.view === 'today' && !$('search').value.trim() && !gs.some(g => g[1][0].kind === 'todos');
     const empty = h('p', { className: 'empty' }, $('search').value.trim() ? '검색 결과가 없어요.' : EMPTY[route.view]);
     const top = hasShelf() ? [shelf()] : closed && !$('search').value.trim() ? [lockedPanel('잠긴 폴더예요', '열면 이 폴더의 노트를 볼 수 있어요.', () => 'f:' + route.arg)] : [];
-    $('list').replaceChildren(...top, ...(todayEmpty || (!gs.length && !(closed && top.length)) ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
+    $('list').replaceChildren(...top, ...(!gs.length && !(closed && top.length) ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
   });
   renderDetail(waiting);
 }
@@ -689,8 +681,7 @@ function tally(key) {
   return [...m].sort((a, b) => a[0].localeCompare(b[0], 'ko'));
 }
 function renderNav() {
-  const d = today(), open = all('todos').filter(t => !t.done);
-  const n = { today: open.filter(t => t.due && t.due <= d).length, upcoming: open.filter(t => t.due > d).length, todos: open.length, notes: listed().length };
+  const n = { todos: all('todos').filter(t => !t.done).length, notes: listed().length };
   const link = (view, arg, label, count) => h('a', { href: hashOf({ view, arg }), 'data-key': view + arg, 'data-view': view, 'aria-current': route.view === view && route.arg === arg ? 'page' : null }, h('span', {}, label), count ? h('span', { className: 'n' }, String(count)) : null);
   const folders = tally('folder'), tags = tally('tags');
   keepFocus($('nav'), () => $('nav').replaceChildren(
@@ -698,7 +689,7 @@ function renderNav() {
     h('div', { className: 'navh' }, h('h2', {}, '폴더'), h('button', { 'data-key': 'navNew', 'aria-label': '새 폴더 만들기', onclick: createFolder }, '+ 추가')),
     ...folders.map(([f, c]) => { const a = link('folder', f, f, c); if (vault.folderLocked(f)) a.firstChild.prepend(lockIcon()); return a; }),
     ...(tags.length ? [h('h2', {}, '태그'), ...tags.map(([t, c]) => link('tag', t, '#' + t, c))] : [])));
-  keepFocus($('tabs'), () => $('tabs').replaceChildren(link('all', '', '전체'), link('today', '', '오늘'), link('todos', '', '할 일'), link('notes', '', '노트')));
+  keepFocus($('tabs'), () => $('tabs').replaceChildren(link('all', '', '전체'), link('todos', '', '할 일'), link('notes', '', '노트')));
 }
 function renderAccount() {
   const s = { local: '이 기기에만 저장돼요', offline: '오프라인 · 연결되면 동기화돼요', syncing: denied ? '저장할 수 없음' : '동기화 중…', synced: '동기화됨' }[store.status()];
@@ -832,10 +823,8 @@ $('quick').addEventListener('submit', e => {
   if (route.view === 'tag' && !tags.includes(route.arg)) tags.push(route.arg);
   addTodo({ title, tags, due, anchorDay: due ? dayOf(due) : 0, folder: route.view === 'folder' ? route.arg : '' });
   $('quickText').value = '';
-  $('quickDue').value = route.view === 'today' ? today() : '';
+  $('quickDue').value = '';
   $('quickText').focus();
-  if (route.view === 'today' && due !== today()) toast(due ? `${fmtDay(due)} 할 일로 추가했어요` : '모든 할 일에 추가했어요');
-  if (route.view === 'upcoming' && !(due > today())) toast('모든 할 일에 추가했어요');
 });
 async function newNote() {
   if (route.view === 'folder' && !vault.folderOpen(route.arg) && !await openLock('f:' + route.arg)) return;
@@ -922,7 +911,6 @@ async function moveLocal(target) {
 }
 async function start() {
   route = parseHash();
-  $('quickDue').value = route.view === 'today' ? today() : '';
   store = new LocalStore(render);
   booting = !!localStorage.getItem('todo-note-signed-in');
   render();
@@ -952,6 +940,6 @@ async function start() {
 addEventListener('online', render);
 addEventListener('offline', render);
 let lastDay = today();
-setInterval(() => { if (today() !== lastDay) { if ($('quickDue').value === lastDay) $('quickDue').value = today(); lastDay = today(); render(); } }, 30000);
+setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); } }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 start();
