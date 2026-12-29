@@ -15,8 +15,9 @@ if (!existsSync(join(homedir(), '.android/todo-note-widget.properties'))) stop('
 
 const env = { ...process.env, ANDROID_HOME: process.env.ANDROID_HOME || join(homedir(), 'Android/Sdk') };
 const tasks = ['--console=plain', '-q', 'testDebugUnitTest', 'assembleRelease'];
-if (process.platform === 'win32') execFileSync('cmd.exe', ['/c', 'gradlew.bat', ...tasks], { cwd: android, env, stdio: 'inherit' });
-else execFileSync('./gradlew', tasks, { cwd: android, env, stdio: 'inherit' });
+const [cmd, ...args] = process.platform === 'win32' ? ['cmd.exe', '/c', '.\\gradlew.bat', ...tasks] : ['./gradlew', ...tasks];
+try { execFileSync(cmd, args, { cwd: android, env, stdio: 'inherit' }); }
+catch { stop('시험이나 빌드에 실패해서 올리지 않았어요. 위의 내용을 확인하세요.'); }
 
 const gradle = readFileSync(join(android, 'app/build.gradle'), 'utf8');
 console.log(`빌드 완료: ${gradle.match(/versionName = '(.+)'/)[1]} (${gradle.match(/versionCode = (\d+)/)[1]})`);
