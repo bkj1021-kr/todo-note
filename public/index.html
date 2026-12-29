@@ -5,17 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>할 일과 노트</title>
 <meta name="theme-color" content="#3d5a4c">
-<script>
-// 화면이 그려지기 전에 밝기를 정합니다. 선택은 기기마다 따로 저장됩니다.
-function applyTheme() {
-  const t = localStorage.getItem('todo-note-theme') || 'auto';
-  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name=theme-color]').content = dark ? '#18211d' : '#3d5a4c';
-}
-applyTheme();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
-</script>
+<script src="theme.js"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">

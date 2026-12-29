@@ -1,7 +1,7 @@
 // 오프라인 실행용. 앱 파일은 최신본을 먼저 받고, 느리거나 끊기면 저장본을 씁니다.
 const CACHE = 'todo-note-v1';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
-const SHELL = ['./', 'style.css', 'app.js', 'logic.js', 'store.js', 'cloud.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const SHELL = ['./', 'style.css', 'theme.js', 'app.js', 'logic.js', 'store.js', 'cloud.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 const LIBS = ['app', 'auth', 'firestore'].map(n => `${SDK}/firebase-${n}.js`);
 
 self.addEventListener('install', e => {

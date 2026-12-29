@@ -390,7 +390,7 @@ function renderAccount() {
   const s = { local: '이 기기에만 저장돼요', offline: '오프라인 · 연결되면 동기화돼요', syncing: '동기화 중…', synced: '동기화됨' }[store.status()];
   $('account').replaceChildren(h('strong', {}, booting ? '연결 확인 중…' : s),
     ...(cloudError ? [h('span', {}, cloudError)] : []),
-    ...(user ? [h('span', {}, user.email || ''), h('button', { className: 'btn', onclick: () => { flush(); cloud.signOut(); } }, '로그아웃')]
+    ...(user ? [h('span', {}, user.email || ''), h('button', { className: 'btn', disabled: leaving, onclick: logOut }, leaving ? '로그아웃 중…' : '로그아웃')]
       : cloud && !booting ? [h('button', { className: 'btn primary', onclick: signIn }, 'Google로 로그인')] : []));
 }
 
@@ -548,6 +548,21 @@ async function signIn() {
   try { await cloud.signIn(); }
   catch (e) { console.error(e); toast(e.code === 'auth/network-request-failed' ? '인터넷 연결을 확인해 주세요' : `로그인하지 못했어요 (${e.code || e.message})`); }
 }
+// 로그아웃하면 이 기기에 저장된 사본도 지웁니다. 서버에 없는 글이 있으면 먼저 묻습니다.
+let leaving = false;
+async function logOut() {
+  flush();
+  leaving = true; render();
+  const local = new LocalStore(() => {});
+  local.close();
+  try {
+    const sent = await cloud.allSent() && local.isEmpty();
+    if (!sent && !confirm('아직 서버에 올라가지 않은 내용이 있어요. 지금 로그아웃하면 그 내용은 사라져요. 그래도 로그아웃할까요?')) return;
+    await cloud.signOut();
+    local.clear();
+  } catch (e) { console.error(e); toast('로그아웃하지 못했어요. 다시 시도해 주세요'); }
+  finally { leaving = false; render(); }
+}
 function useStore(next) { store?.close(); store = next; }
 function cloudFail(e) {
   console.error(e);
@@ -573,8 +588,10 @@ async function start() {
   if (!cloud) { if (!booting || !cloudError) booting = false; return render(); }
   cloud.onUser(u => {
     flush();
+    const left = !u && user && cloud.wiping();
     user = u; booting = false; cloudError = '';
     if (u) {
+      cloud.keep();
       localStorage.setItem('todo-note-signed-in', '1');
       const c = new CloudStore(cloud.fs, cloud.db, u.uid, render, cloudFail);
       useStore(c);
@@ -584,6 +601,8 @@ async function start() {
       useStore(new LocalStore(render));
     }
     render();
+    // 열려 있는 탭마다 연결을 닫고 새로 열면, 시작할 때 사본이 지워집니다.
+    if (left) cloud.close().catch(console.error).finally(() => { history.replaceState(null, '', './'); location.reload(); });
   });
 }
 addEventListener('online', render);
