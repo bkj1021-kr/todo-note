@@ -8,15 +8,21 @@ def keyFile = new File(System.getProperty('user.home'), '.android/todo-note-widg
 def key = new Properties()
 if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
 
+// 웹앱 주소는 google-services.json의 프로젝트 ID로 정합니다.
+def site = "https://" + new groovy.json.JsonSlurper().parse(file('google-services.json')).project_info.project_id + ".firebaseapp.com"
+
 android {
+    buildFeatures { resValues = true }
     namespace = 'com.todonote.widget'
     compileSdk = 36
     defaultConfig {
         applicationId = 'com.todonote.widget'
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = '1.0'
+        versionCode = 2
+        versionName = '1.1'
+        resValue 'string', 'site', site
+        resValue 'string', 'asset_statements', '[{\\"relation\\":[\\"delegate_permission/common.handle_all_urls\\"],\\"target\\":{\\"namespace\\":\\"web\\",\\"site\\":\\"' + site + '\\"}}]'
     }
     signingConfigs {
         own {
@@ -44,6 +50,7 @@ dependencies {
     implementation 'androidx.credentials:credentials:1.6.0'
     implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.1'
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
     implementation 'androidx.work:work-runtime:2.12.0'
     implementation 'androidx.core:core-remoteviews:1.1.0'
     testImplementation 'junit:junit:4.13.2'

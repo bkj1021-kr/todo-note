@@ -3,7 +3,7 @@
   --cover: #3d5a4c; --cover-dark: #2f473b; --on-cover: #f4efdf;
   --paper: #fcf8ec; --ink: #26304a; --mute: #5f6473; --rule: #c8d7e3; --margin: #e2998f;
   --accent: #2f4a80; --late: #b3372a; --mark: #fdeb9c; --box: #b9b5a6;
-  --t-today: #f0a596; --t-upcoming: #f2c879; --t-todos: #a5c3e6; --t-notes: #abd0a2; --t-done: #cdc3b0; --t-folder: #ddbf94; --t-tag: #f3e08b;
+  --t-all: #c9b6dc; --t-today: #f0a596; --t-upcoming: #f2c879; --t-todos: #a5c3e6; --t-notes: #abd0a2; --t-done: #cdc3b0; --t-folder: #ddbf94; --t-tag: #f3e08b;
   --tab: var(--t-today); --gutter: 48px; --fold: #5a48287a;
 }
 [data-theme=dark] {
@@ -11,8 +11,9 @@
   --cover: #18211d; --cover-dark: #121916; --on-cover: #d9d3c1;
   --paper: #2a2824; --ink: #ece5d3; --mute: #b0a896; --rule: #41464a; --margin: #94554e;
   --accent: #a9c0ee; --late: #ff9f91; --mark: #544a1f; --box: #757062; --fold: #000a;
-  --t-today: #8a4a40; --t-upcoming: #7a5c27; --t-todos: #3d5c80; --t-notes: #42663e; --t-done: #5b5549; --t-folder: #73562e; --t-tag: #685d22;
+  --t-all: #5d4a73; --t-today: #8a4a40; --t-upcoming: #7a5c27; --t-todos: #3d5c80; --t-notes: #42663e; --t-done: #5b5549; --t-folder: #73562e; --t-tag: #685d22;
 }
+[data-view=all] { --tab: var(--t-all); }
 [data-view=today] { --tab: var(--t-today); }
 [data-view=upcoming] { --tab: var(--t-upcoming); }
 [data-view=todos] { --tab: var(--t-todos); }
@@ -222,7 +223,7 @@ textarea { width: 100%; border: 0; background: none; resize: none; padding: 0; o
   #pickBar { padding: 10px 16px; }
   .picking #menu { display: none; }
   /* 공책 아래로 튀어나온 책갈피 */
-  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; align-items: start; position: fixed; inset: auto 0 0; height: calc(66px + env(safe-area-inset-bottom)); padding: 0 12px; z-index: 5; }
+  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-items: start; position: fixed; inset: auto 0 0; height: calc(66px + env(safe-area-inset-bottom)); padding: 0 12px; z-index: 5; }
   #tabs a { text-align: center; padding: 11px 0; background: var(--tab); color: var(--ink); text-decoration: none; border-radius: 0 0 10px 10px; box-shadow: inset 0 7px 7px -7px #0006; }
   #tabs a[aria-current] { background: linear-gradient(0deg, var(--tab) 8px, var(--paper) 8px); font-weight: 700; padding: 13px 0 19px; box-shadow: none; }
   #tabs :focus-visible { outline-offset: -3px; }

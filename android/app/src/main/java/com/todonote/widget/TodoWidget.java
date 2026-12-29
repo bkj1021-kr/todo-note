@@ -49,7 +49,8 @@ public final class TodoWidget extends AppWidgetProvider {
         PendingIntent web = PendingIntent.getActivity(c, 2, new Intent(c, ActionActivity.class), PendingIntent.FLAG_IMMUTABLE);
         v.setOnClickPendingIntent(R.id.empty, signedIn && Store.message(c).isEmpty() ? web : main);
         v.setOnClickPendingIntent(R.id.title, signedIn ? web : main);
-        v.setOnClickPendingIntent(R.id.add, signedIn ? web : main);
+        v.setOnClickPendingIntent(R.id.add, signedIn
+            ? PendingIntent.getActivity(c, 5, new Intent(c, ActionActivity.class).setAction("add"), PendingIntent.FLAG_IMMUTABLE) : main);
         v.setOnClickPendingIntent(R.id.refresh, signedIn
             ? PendingIntent.getBroadcast(c, 3, new Intent(c, TodoWidget.class).setAction(REFRESH), PendingIntent.FLAG_IMMUTABLE) : main);
         // 목록의 줄마다 누른 내용을 채워 넣어야 해서 MUTABLE이 필요합니다. 받는 화면을 지정해 두어 다른 앱은 받을 수 없습니다.

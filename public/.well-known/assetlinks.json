@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.todonote.widget",
+      "sha256_cert_fingerprints": ["86:D0:09:20:F4:FA:D1:B5:96:BB:0B:11:D9:94:23:F3:1D:79:93:B5:18:64:CC:05:97:6A:7B:9F:09:BA:C7:02"]
+    }
+  }
+]

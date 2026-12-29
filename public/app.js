@@ -18,7 +18,7 @@ function h(tag, props = {}, ...kids) {
 /* ---------- 상태 ---------- */
 let store, cloud = null, user = null, booting = true, cloudError = '', denied = false;
 let route = { view: 'today', arg: '', open: null };
-const VIEWS = { today: '오늘', upcoming: '예정', todos: '모든 할 일', notes: '노트', done: '완료한 일' };
+const VIEWS = { all: '전체', today: '오늘', upcoming: '예정', todos: '모든 할 일', notes: '노트', done: '완료한 일' };
 const get = (kind, id) => store.data[kind].get(id);
 const all = kind => [...store.data[kind]].map(([id, v]) => ({ id, kind, ...v }));
 const now = () => Date.now();
@@ -295,6 +295,7 @@ function groups() {
       return [...days].map(([k, v]) => [fmtDay(k), v]);
     }
     case 'todos': return split(open);
+    case 'all': return [...split(open), ['노트', notes]];
     case 'notes': return [['모든 노트', notes]];
     case 'done': return [['완료한 일', done]];
     default: {
@@ -304,6 +305,7 @@ function groups() {
   }
 }
 const EMPTY = {
+  all: '아직 할 일과 노트가 없어요. 위에서 하나 추가해 보세요.',
   today: '오늘 할 일이 없어요. 위에서 하나 추가해 보세요.', upcoming: '예정된 일이 없어요.', todos: '할 일이 없어요. 위에서 하나 추가해 보세요.',
   notes: '아직 노트가 없어요. ‘새 노트’를 눌러 시작하세요.', done: '완료한 일이 여기에 모여요.', folder: '이 폴더는 비어 있어요.', tag: '이 태그를 쓴 항목이 없어요.',
 };
@@ -345,9 +347,9 @@ function render() {
   const waiting = booting || !store.ready;
   document.body.dataset.view = route.view;
   $('title').textContent = VIEWS[route.view] || (route.view === 'tag' ? '#' : '') + route.arg;
-  // 할 일 화면에는 할 일 입력만, 노트 화면에는 새 노트만 보여 줍니다.
-  $('quick').hidden = !$('search').hidden || !['today', 'upcoming', 'todos', 'tag'].includes(route.view);
-  $('newNote').hidden = !['notes', 'folder'].includes(route.view);
+  // 할 일 화면에는 할 일 입력만, 노트 화면에는 새 노트만, 전체 화면에는 둘 다 보여 줍니다.
+  $('quick').hidden = !$('search').hidden || !['all', 'today', 'upcoming', 'todos', 'tag'].includes(route.view);
+  $('newNote').hidden = !['all', 'notes', 'folder'].includes(route.view);
   $('searchBtn').hidden = false;
   $('searchBtn').setAttribute('aria-expanded', String(!$('search').hidden));
   $('folderBar').hidden = route.view !== 'folder' || waiting;
@@ -384,7 +386,7 @@ function renderNav() {
     h('div', { className: 'navh' }, h('h2', {}, '폴더'), h('button', { 'data-key': 'navNew', 'aria-label': '새 폴더 만들기', onclick: createFolder }, '+ 추가')),
     ...folders.map(([f, c]) => link('folder', f, f, c)),
     ...(tags.length ? [h('h2', {}, '태그'), ...tags.map(([t, c]) => link('tag', t, '#' + t, c))] : [])));
-  keepFocus($('tabs'), () => $('tabs').replaceChildren(link('today', '', '오늘'), link('todos', '', '할 일'), link('notes', '', '노트')));
+  keepFocus($('tabs'), () => $('tabs').replaceChildren(link('all', '', '전체'), link('today', '', '오늘'), link('todos', '', '할 일'), link('notes', '', '노트')));
 }
 function renderAccount() {
   const s = { local: '이 기기에만 저장돼요', offline: '오프라인 · 연결되면 동기화돼요', syncing: denied ? '저장할 수 없음' : '동기화 중…', synced: '동기화됨' }[store.status()];

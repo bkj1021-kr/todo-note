@@ -6,7 +6,7 @@
 - 노트: 자동 저장, 책갈피, 할 일과 서로 연결
 - 폴더와 태그, 검색, 여러 개 한꺼번에 옮기기·지우기
 - 다크 모드, 오프라인 사용
-- 안드로이드 홈 화면 위젯 (`android/` 의 작은 앱)
+- 안드로이드 앱과 홈 화면 위젯 (`android/`)
 
 만든 도구: HTML·CSS·JavaScript(빌드 도구 없음), Firebase(Hosting, Firestore, Google 로그인)
 
@@ -60,8 +60,8 @@ Chrome에서 앱 주소를 열고, 메뉴에서 같은 Google 계정으로 로�
 - 안드로이드: Chrome 메뉴(⋮) → 홈 화면에 추가 → 설치
 - PC: 주소창 오른쪽의 설치 아이콘
 
-## 안드로이드 위젯
-웹앱은 홈 화면 위젯을 만들 수 없어서, 위젯만 담은 작은 앱이 `android/` 에 따로 있습니다. 끝내지 않은 할 일을 모두 보여 주고, 위젯에서 바로 완료할 수 있습니다. 약 15분마다 새로 받고, 새로고침 버튼을 누르면 바로 받습니다.
+## 안드로이드 앱과 위젯
+웹앱은 홈 화면 위젯을 만들 수 없어서 `android/` 에 안드로이드 앱이 따로 있습니다. 앱을 열면 웹앱의 "전체" 화면(할 일과 노트)이 바로 나옵니다. 위젯은 끝내지 않은 할 일만 모두 보여 주고, 위젯에서 바로 완료할 수 있습니다. 위젯 설정과 로그아웃은 앱 아이콘을 길게 누르면 나옵니다. 약 15분마다 새로 받고, 새로고침 버튼을 누르면 바로 받습니다.
 
 자기 Firebase로 쓰려면 직접 빌드해야 합니다. JDK 17 이상과 Android SDK가 필요합니다.
 1. 서명 키를 만듭니다. 비밀번호는 직접 정하세요. 키를 잃어버리면 앱을 업데이트할 수 없으니 저장소 밖에 잘 보관합니다.
@@ -71,8 +71,9 @@ Chrome에서 앱 주소를 열고, 메뉴에서 같은 Google 계정으로 로�
    ```
 2. 사용자 폴더의 `.android/todo-note-widget.properties` 에 `storeFile=키 파일 경로` 와 `password=비밀번호` 를 한 줄씩 적습니다. 경로는 `/` 로 구분합니다.
 3. Firebase 콘솔의 프로젝트 설정에서 Android 앱을 추가합니다. 패키지 이름은 `com.todonote.widget`, SHA-1은 1번에서 나온 값입니다. 받은 `google-services.json` 을 `android/app/` 에 넣습니다.
-4. `ANDROID_HOME` 에 Android SDK 경로를 지정하고 `android` 폴더에서 `./gradlew assembleRelease` 를 실행합니다.
-5. `android/app/build/outputs/apk/release/app-release.apk` 를 폰에 설치하고 로그인한 뒤 위젯을 추가합니다.
+4. `public/.well-known/assetlinks.json` 의 지문을 1번에서 나온 SHA-256으로 바꾸고 `npm run deploy` 를 실행합니다. 맞지 않으면 앱 위에 주소창이 보입니다.
+5. `ANDROID_HOME` 에 Android SDK 경로를 지정하고 `android` 폴더에서 `./gradlew assembleRelease` 를 실행합니다.
+6. `android/app/build/outputs/apk/release/app-release.apk` 를 폰에 설치하고 로그인한 뒤 위젯을 추가합니다.
 
 ## 코드를 고친 뒤 다시 배포
 ```

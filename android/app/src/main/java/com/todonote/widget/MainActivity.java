@@ -24,7 +24,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.GoogleAuthProvider;
 
-/** 로그인하고 위젯을 추가하는 화면 */
+/** 로그인하고 위젯을 추가하는 화면. 로그인한 뒤에는 앱 아이콘을 길게 눌러 '위젯 설정'으로 엽니다. */
 public final class MainActivity extends Activity {
     private CredentialManager credentials;
 
@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setMessage("아직 서버에 보내지 못한 완료 표시가 있어요. 지금 로그아웃하면 사라져요.")
                 .setPositiveButton("로그아웃", (d, w) -> signOut()).setNegativeButton("취소", null).show();
         });
-        findViewById(R.id.open).setOnClickListener(v -> ActionActivity.openApp(this, null));
+        findViewById(R.id.open).setOnClickListener(v -> HomeActivity.open(this, "all"));
         findViewById(R.id.pin).setOnClickListener(v -> {
             AppWidgetManager m = AppWidgetManager.getInstance(this);
             if (!m.isRequestPinAppWidgetSupported() || !m.requestPinAppWidget(new ComponentName(this, TodoWidget.class), null, null))

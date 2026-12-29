@@ -6,9 +6,10 @@
   },
   "hosting": {
     "public": "public",
+    "appAssociation": "NONE",
     "ignore": [
       "firebase.json",
-      "**/.*"
+      "**/.DS_Store"
     ],
     "headers": [
       {
