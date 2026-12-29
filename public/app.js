@@ -96,7 +96,7 @@ $('askCancel').addEventListener('click', () => closeAsk(null));
 $('ask').addEventListener('cancel', e => { e.preventDefault(); closeAsk(null); });
 
 async function createFolder() {
-  document.body.classList.remove('menu');
+  closeMenu();
   const name = await askFolder('새 폴더', '만들기');
   if (name) store.write([folderSet(name)]);
   return name;
@@ -261,7 +261,7 @@ function onRoute() {
   route = parseHash();
   if (!history.state?.pick) picking = null;
   if (before.view !== route.view || before.arg !== route.arg) { $('search').value = ''; $('search').hidden = true; $('main').scrollTop = 0; $('quickDue').value = route.view === 'today' ? today() : ''; }
-  document.body.classList.remove('menu');
+  closeMenu();
   // 아무것도 쓰지 않은 새 노트는 남기지 않습니다.
   const o = before.open;
   if (o?.kind === 'notes' && o.id !== route.open?.id) {
@@ -271,6 +271,24 @@ function onRoute() {
   render();
 }
 addEventListener('popstate', onRoute);
+
+// 폰에서는 화면을 옮겨 다녀도 기록을 쌓지 않아서, 목록에서 뒤로 가기를 누르면 앱이 닫힙니다.
+// 열린 노트와 선택 모드는 기록을 하나 두므로 뒤로 가기로 그것만 닫힙니다.
+function goView(url) {
+  if (history.state?.detail || history.state?.pick) {
+    addEventListener('popstate', () => goView(url), { once: true });
+    history.back();
+    return;
+  }
+  history.replaceState(null, '', url);
+  onRoute();
+}
+document.addEventListener('click', e => {
+  const url = e.target.closest('a')?.getAttribute('href');
+  if (!url?.startsWith('#') || e.defaultPrevented || !matchMedia('(pointer: coarse)').matches) return;
+  e.preventDefault();
+  goView(url);
+});
 
 /* ---------- 목록 ---------- */
 const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created;
@@ -529,12 +547,22 @@ $('renameFolder').addEventListener('click', renameFolder);
 $('deleteFolder').addEventListener('click', deleteFolder);
 $('theme').addEventListener('change', e => { localStorage.setItem('todo-note-theme', e.target.value); applyTheme(); });
 $('theme').querySelector(`[value=${localStorage.getItem('todo-note-theme') || 'auto'}]`).checked = true;
-$('menu').addEventListener('click', () => document.body.classList.add('menu'));
-$('scrim').addEventListener('click', () => document.body.classList.remove('menu'));
-$('side').addEventListener('click', e => { if (e.target.closest('a')) document.body.classList.remove('menu'); });
+let menuWatch = null;
+$('menu').addEventListener('click', () => {
+  document.body.classList.add('menu');
+  // 메뉴가 열려 있을 때 뒤로 가기를 누르면 메뉴만 닫습니다.
+  if (window.CloseWatcher && !menuWatch) { menuWatch = new CloseWatcher(); menuWatch.onclose = () => { menuWatch = null; closeMenu(); }; }
+});
+function closeMenu() {
+  document.body.classList.remove('menu');
+  menuWatch?.destroy();
+  menuWatch = null;
+}
+$('scrim').addEventListener('click', () => closeMenu());
+$('side').addEventListener('click', e => { if (e.target.closest('a')) closeMenu(); });
 addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing || $('ask').open || $('move').open) return;
-  if (document.body.classList.contains('menu')) document.body.classList.remove('menu');
+  if (document.body.classList.contains('menu')) closeMenu();
   else if (picking) endPick();
   else if (document.activeElement === $('search')) toggleSearch();
   else closeDetail();
