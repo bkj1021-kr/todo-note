@@ -194,7 +194,7 @@ export class Vault {
       if (done.some(([id, n]) => { const now = this.note(id); return now && (now.title !== n.title || now.body !== n.body || now.enc); })) continue;
       const live = done.filter(([id]) => this.note(id));
       for (const [id, n, enc] of live) this.plain.set(id, { title: n.title, body: n.body, iv: enc.iv, mine: new Set([enc.iv]), busy: 0 });
-      store.write([...extra, ...live.map(([id, , enc]) => ({ type: 'patch', kind: 'notes', id, data: { ...change, title: COVER, body: '', enc } }))]);
+      store.write([...extra, ...live.map(([id, , enc]) => ({ type: 'patch', kind: 'notes', id, data: { ...(typeof change === 'function' ? change(id) : change), title: COVER, body: '', enc } }))]);
       return;
     }
   }

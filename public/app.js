@@ -219,6 +219,39 @@ async function movePicked(folder) {
   endPick();
   toast(folder ? `${items.length}개를 ‘${folder}’ 폴더로 옮겼어요` : `${items.length}개를 폴더에서 뺐어요`, '되돌리기', undo, 10000);
 }
+// 고른 것을 어떻게 잠글지. 모두 잠겨 있으면 on (잠금 없애기)
+function pickLock() {
+  const { items, folders } = picked(), notes = items.filter(x => x.kind === 'notes');
+  const some = notes.length + folders.length > 0;
+  const on = some && notes.every(x => vault.secret(x.data)) && folders.every(f => vault.folderLocked(f));
+  const inLocked = on && notes.some(x => vault.folderLocked(x.data.folder) && !folders.includes(x.data.folder));
+  const hint = some && items.length > notes.length ? '할 일은 잠글 수 없어요' : inLocked ? '폴더째 잠긴 노트는 폴더에서 잠금을 없애 주세요' : '';
+  return { notes, folders, some, on, hint };
+}
+async function lockPicked() {
+  if (!await openVault() || !picking) return;
+  await vault.jobs;
+  if (!picking) return;
+  const { notes, folders, some, on, hint } = pickLock();
+  if (!some || hint) return;
+  const inside = folders.flatMap(inFolder).filter(x => x.kind === 'notes'), chosen = new Set(notes.map(x => x.id));
+  const ids = [...new Set([...chosen, ...inside.filter(x => !on || x.lock !== 'self').map(x => x.id)])].filter(id => vault.secret(raw('notes', id)) === on);
+  const names = folders.filter(f => vault.folderLocked(f) === on);
+  const before = new Map(ids.map(id => [id, raw('notes', id).lock || 'self']));
+  const set = locked => names.filter(f => !locked || folderNames().includes(f)).map(f => folderSet(f, { locked }));
+  const alive = () => ids.filter(id => raw('notes', id));
+  try {
+    if (on) await vault.unlockNotes(ids, {}, set(false));
+    else await vault.lockNotes(ids, id => ({ lock: folders.includes(raw('notes', id).folder) ? 'folder' : 'self' }), set(true));
+  } catch (e) { return lockFail(e); }
+  const count = notes.length + folders.length;
+  endPick();
+  toast(on ? `${count}개의 잠금을 없앴어요` : `${count}개를 잠갔어요`, '되돌리기', async () => {
+    flush();
+    if (!await openVault()) return;
+    await (on ? vault.lockNotes(alive(), id => ({ lock: before.get(id) }), set(true)) : vault.unlockNotes(alive(), {}, set(false))).catch(lockFail);
+  }, 10000);
+}
 function openMove() {
   const choose = (label, fn) => h('button', { type: 'button', onclick: () => { $('move').close(); fn(); } }, label);
   $('moveList').replaceChildren(choose('폴더 없음', () => movePicked('')), ...folderNames().map(f => choose(f, () => movePicked(f))),
@@ -238,7 +271,12 @@ function renderPick(waiting) {
   $('pickAll').textContent = n && n === keys.length ? '선택 해제' : '전체 선택';
   $('pickDelete').disabled = !n;
   $('pickMove').disabled = !n || hasFolder;
-  $('pickHint').textContent = hasFolder ? '폴더는 다른 폴더로 옮길 수 없어요' : '';
+  // 잠그기는 폰에서만 나옵니다. PC에서는 노트나 폴더를 열어 잠급니다.
+  const lock = pickLock(), canLock = isTouch() && vault.canUse && (lock.some || !n);
+  $('pickLock').hidden = !canLock;
+  $('pickLock').textContent = lock.on ? '잠금 없애기' : '잠그기';
+  $('pickLock').disabled = !lock.some || !!lock.hint;
+  $('pickHint').textContent = [hasFolder && '폴더는 다른 폴더로 옮길 수 없어요', canLock && lock.hint].filter(Boolean).join(' · ');
 }
 let press = null, swallow = false, touching = false;
 const stopPress = () => { clearTimeout(press?.timer); press = null; };
@@ -252,13 +290,15 @@ $('list').addEventListener('pointerdown', e => {
 });
 addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) stopPress(); });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, stopPress);
-// 꾹 누른 손을 뗄 때 항목이 열리거나 선택이 풀리지 않게 합니다.
-$('list').addEventListener('click', e => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
+// 꾹 누른 손을 뗄 때 항목이 열리거나, 그 자리에 막 나타난 아래 막대의 버튼이 눌리지 않게 합니다.
+addEventListener('pointerdown', () => { swallow = false; }, true);
+addEventListener('click', e => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
 $('list').addEventListener('contextmenu', e => { if (touching) e.preventDefault(); });
 $('pickCancel').addEventListener('click', endPick);
 $('pickAll').addEventListener('click', () => { const keys = pickable(); picking = new Set(picking.size === keys.length ? [] : keys); render(); });
 $('pickDelete').addEventListener('click', deletePicked);
 $('pickMove').addEventListener('click', openMove);
+$('pickLock').addEventListener('click', lockPicked);
 $('moveCancel').addEventListener('click', () => $('move').close());
 
 // 입력 중인 글은 잠시 모았다가 저장합니다.
@@ -671,6 +711,7 @@ function buildDetail(kind, id) {
   const title = h('textarea', { className: 'ttl', rows: 1, placeholder: '제목', 'aria-label': '제목', oninput: e => queue(kind, id, { title: e.target.value.replace(/\n/g, ' ') }), onblur: flush,
     onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); (body || title).focus(); if (!body) title.blur(); } } });
   const body = isNote && h('textarea', { className: 'body', placeholder: '내용을 적어 보세요', 'aria-label': '내용', oninput: e => queue(kind, id, { body: e.target.value }), onblur: flush });
+  const edited = isNote && h('p', { className: 'edited' });
   const check = h('div');
   const due = h('input', { type: 'date', id: 'fDue', onchange: e => {
     const v = e.target.value;
@@ -728,7 +769,7 @@ function buildDetail(kind, id) {
   $('detail').replaceChildren(
     h('div', { className: 'bar' }, h('button', { className: 'icon', 'aria-label': '목록으로 돌아가기', onclick: closeDetail }, '←'), lockBtn, h('button', { className: 'btn danger', onclick: () => removeItem(kind, id) }, '삭제'),
       isNote && h('button', { className: 'btn primary', onclick: closeDetail }, '완료')),
-    h('div', { className: 'headline' }, !isNote && check, title), ...(body ? [body] : []), ...(isNote ? [links] : []),
+    h('div', { className: 'headline' }, !isNote && check, title), ...(body ? [body, edited] : []), ...(isNote ? [links] : []),
     h('div', { className: 'fields' }, ...(isNote ? [] : [...field('마감일', due, 'fDue'), ...field('반복', repeat, 'fRepeat')]), ...field('폴더', folder, 'fFolder'), ...field('태그', chips, 'fTag')),
     ...(isNote ? [] : [links]));
 
@@ -736,6 +777,7 @@ function buildDetail(kind, id) {
     setValue(title, 'title', item.title);
     if (body) setValue(body, 'body', item.body);
     if (isNote) {
+      edited.textContent = `마지막 수정 ${new Date(item.updated).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' })}`;
       // 폴더 때문에 잠긴 노트는 폴더에서 잠금을 없앱니다.
       lockBtn.hidden = !vault.canUse || vault.folderLocked(item.folder);
       lockBtn.textContent = item.secret ? '잠금 없애기' : '잠그기';
