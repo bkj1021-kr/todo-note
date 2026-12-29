@@ -1,9 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 로그인한 본인만 자기 데이터를 읽고 쓸 수 있습니다. 나머지는 모두 거부됩니다.
+    // 앱 주인의 계정 번호(UID). 다른 사람이 자기 Firebase로 쓸 때는 자기 UID로 바꿉니다. (README 참고)
+    function owner() { return 'hnBmymKTUjbDUxWiln1A3Fu7oJU2'; }
+
+    // 주인만 자기 데이터를 읽고 쓸 수 있습니다. 나머지는 모두 거부됩니다.
     match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if request.auth != null && request.auth.uid == uid && uid == owner();
     }
   }
 }

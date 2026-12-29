@@ -16,7 +16,7 @@ function h(tag, props = {}, ...kids) {
 }
 
 /* ---------- 상태 ---------- */
-let store, cloud = null, user = null, booting = true, cloudError = '';
+let store, cloud = null, user = null, booting = true, cloudError = '', denied = false;
 let route = { view: 'today', arg: '', open: null };
 const VIEWS = { today: '오늘', upcoming: '예정', todos: '모든 할 일', notes: '노트', done: '완료한 일' };
 const get = (kind, id) => store.data[kind].get(id);
@@ -356,7 +356,7 @@ function render() {
   renderNav();
   renderAccount();
   keepFocus($('list'), () => {
-    if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, '불러오는 중…'));
+    if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, denied ? '이 앱은 주인의 계정만 쓸 수 있어요. 메뉴에서 로그아웃한 뒤 다른 계정으로 로그인해 주세요.' : '불러오는 중…'));
     const bare = route.view === 'notes' && !$('search').value.trim() && folderNames().length; // 노트 없이 폴더만 있을 때
     const gs = groups().filter(g => g[1].length || bare);
     const todayEmpty = route.view === 'today' && !$('search').value.trim() && !gs.some(g => g[1][0].kind === 'todos');
@@ -387,7 +387,7 @@ function renderNav() {
   keepFocus($('tabs'), () => $('tabs').replaceChildren(link('today', '', '오늘'), link('todos', '', '할 일'), link('notes', '', '노트')));
 }
 function renderAccount() {
-  const s = { local: '이 기기에만 저장돼요', offline: '오프라인 · 연결되면 동기화돼요', syncing: '동기화 중…', synced: '동기화됨' }[store.status()];
+  const s = { local: '이 기기에만 저장돼요', offline: '오프라인 · 연결되면 동기화돼요', syncing: denied ? '저장할 수 없음' : '동기화 중…', synced: '동기화됨' }[store.status()];
   $('account').replaceChildren(h('strong', {}, booting ? '연결 확인 중…' : s),
     ...(cloudError ? [h('span', {}, cloudError)] : []),
     ...(user ? [h('span', {}, user.email || ''), h('button', { className: 'btn', disabled: leaving, onclick: logOut }, leaving ? '로그아웃 중…' : '로그아웃')]
@@ -556,17 +556,19 @@ async function logOut() {
   const local = new LocalStore(() => {});
   local.close();
   try {
-    const sent = await cloud.allSent() && local.isEmpty();
+    const sent = denied || (await cloud.allSent() && local.isEmpty());
     if (!sent && !confirm('아직 서버에 올라가지 않은 내용이 있어요. 지금 로그아웃하면 그 내용은 사라져요. 그래도 로그아웃할까요?')) return;
+    const keep = denied; // 허용되지 않은 계정이면 이 기기에만 있는 글은 남겨 둡니다.
     await cloud.signOut();
-    local.clear();
+    if (!keep) local.clear();
   } catch (e) { console.error(e); toast('로그아웃하지 못했어요. 다시 시도해 주세요'); }
   finally { leaving = false; render(); }
 }
 function useStore(next) { store?.close(); store = next; }
 function cloudFail(e) {
   console.error(e);
-  cloudError = e.code === 'permission-denied' ? '서버가 저장을 거부했어요. Firestore 규칙 배포를 확인하세요.' : `동기화 오류 (${e.code || e.message})`;
+  if (e.code === 'permission-denied') denied = true;
+  cloudError = denied ? '이 계정은 이 앱을 쓸 수 없어요.' : `동기화 오류 (${e.code || e.message})`;
   render();
 }
 async function moveLocal(target) {
@@ -574,7 +576,7 @@ async function moveLocal(target) {
   local.close();
   if (local.isEmpty()) return;
   try { const n = await target.importFrom(local); local.clear(); if (n) toast(`이 기기의 항목 ${n}개를 옮겼어요`); }
-  catch (e) { console.error(e); toast('이 기기의 기존 항목은 다음 접속 때 옮길게요'); }
+  catch (e) { if (e.code === 'permission-denied') return; console.error(e); toast('이 기기의 기존 항목은 다음 접속 때 옮길게요'); }
 }
 async function start() {
   route = parseHash();
@@ -589,7 +591,7 @@ async function start() {
   cloud.onUser(u => {
     flush();
     const left = !u && user && cloud.wiping();
-    user = u; booting = false; cloudError = '';
+    user = u; booting = false; cloudError = ''; denied = false;
     if (u) {
       cloud.keep();
       localStorage.setItem('todo-note-signed-in', '1');
