@@ -1,0 +1,11 @@
+{
+  "name": "todo-note",
+  "private": true,
+  "scripts": {
+    "login": "firebase login",
+    "deploy": "firebase deploy"
+  },
+  "devDependencies": {
+    "firebase-tools": "^16.0.1"
+  }
+}
