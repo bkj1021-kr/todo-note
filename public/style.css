@@ -145,7 +145,7 @@ label.folder { cursor: pointer; }
 #pickHint:empty { display: none; }
 
 /* 폴더 */
-.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 20px 12px; padding: 22px 22px 18px; background: linear-gradient(var(--paper), var(--paper)) 44px 0 / 10px 100% no-repeat; border-bottom: 1px solid var(--rule); }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 20px 12px; padding: 22px 22px 18px; background: linear-gradient(var(--paper), var(--paper)) 44px 0 / 10px 100% no-repeat; border-bottom: 1px solid var(--rule); }
 .folder { position: relative; display: block; text-align: left; min-height: 64px; padding: 10px 12px; background: var(--t-folder); color: var(--ink); text-decoration: none; border-radius: 0 7px 7px 7px; }
 .folder::before { content: ""; position: absolute; left: 0; top: -9px; width: 46%; height: 10px; background: inherit; border-radius: 6px 8px 0 0; }
 .folder:hover { filter: brightness(1.05); }
@@ -233,7 +233,7 @@ body.picking #toast { bottom: 172px; }
   #main, body:not(.open) #main { height: calc(100dvh - 66px - env(safe-area-inset-bottom)); padding-top: calc(8px + env(safe-area-inset-top)); border-radius: 0 0 6px 6px; box-shadow: none; }
   #main > header, #search, #quick { margin-inline: 16px; }
   #folderBar { margin-inline: 16px; padding: 0; }
-  .shelf { padding-inline: 16px; }
+  .shelf { padding-inline: 16px; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
   #main > header { padding: 0; margin-bottom: 4px; }
   #main > header::before { display: none; }
   #menu { display: block; margin-left: -10px; }

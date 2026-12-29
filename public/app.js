@@ -164,7 +164,10 @@ function deleteFolder() {
 // 폴더 모음은 전체와 노트 화면의 맨 위에 나옵니다.
 const hasShelf = () => ['all', 'notes'].includes(route.view) && !$('search').value.trim();
 function shelf() {
-  const count = f => !vault.folderOpen(f) ? '잠김' : `노트 ${all('notes').filter(n => n.folder === f).length}개`;
+  const count = f => {
+    const n = all('todos').filter(t => t.folder === f && !t.done).length;
+    return (!vault.folderOpen(f) ? '잠김' : `노트 ${all('notes').filter(x => x.folder === f).length}개`) + (n ? ` · 할 일 ${n}개` : '');
+  };
   const name = f => h('b', {}, vault.folderLocked(f) && lockIcon(), f);
   if (picking) return h('div', { className: 'shelf' }, folderNames().map(f => { const key = 'folders/' + f; return h('label', { className: 'folder' + (picking.has(key) ? ' picked' : '') }, name(f), h('span', {}, count(f)), pickbox(key, f)); }));
   return h('div', { className: 'shelf' }, folderNames().map(f => h('a', { className: 'folder', 'data-pick': 'folders/' + f, href: hashOf({ view: 'folder', arg: f }), 'data-key': 's' + f },
@@ -596,7 +599,8 @@ function groups() {
   }
   switch (route.view) {
     case 'todos': return split(open);
-    case 'all': return [...split(open), ['노트', notes]];
+    // 폴더에 든 것은 폴더를 눌러야 보입니다.
+    case 'all': return [...split(open.filter(t => !t.folder)), ['노트', notes.filter(n => !n.folder)]];
     case 'notes': return [['모든 노트', notes]];
     default: {
       const f = route.view === 'folder' ? x => x.folder === route.arg : x => x.tags?.includes(route.arg);
@@ -665,10 +669,10 @@ function render() {
   keepFocus($('list'), () => {
     if (waiting) return $('list').replaceChildren(h('p', { className: 'empty' }, denied ? '이 앱은 주인의 계정만 쓸 수 있어요. 메뉴에서 로그아웃한 뒤 다른 계정으로 로그인해 주세요.' : '불러오는 중…'));
     let gs = groups().filter(g => g[1].length);
-    if (!gs.length && hasShelf() && folderNames().length) gs = [[route.view === 'all' ? '노트' : '모든 노트', []]]; // 폴더만 있을 때도 선택 버튼이 보이게
+    if (!gs.length && hasShelf() && folderNames().length) gs = [[route.view === 'all' ? '폴더 밖 항목' : '모든 노트', []]]; // 폴더만 있을 때도 선택 버튼이 보이게
     const empty = h('p', { className: 'empty' }, $('search').value.trim() ? '검색 결과가 없어요.' : EMPTY[route.view]);
     const top = hasShelf() ? [shelf()] : closed && !$('search').value.trim() ? [lockedPanel('잠긴 폴더예요', '열면 이 폴더의 노트를 볼 수 있어요.', () => 'f:' + route.arg)] : [];
-    $('list').replaceChildren(...top, ...(!gs.length && !(closed && top.length) ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, EMPTY.notes)]));
+    $('list').replaceChildren(...top, ...(!gs.length && !(closed && top.length) ? [empty] : []), ...gs.flatMap(([name, items, cls], i) => [h('h2', { className: 'group ' + (cls || '') }, !i && pickToggle(), `${name} ${items.length}`), items.length ? rows(items) : h('p', { className: 'empty' }, route.view === 'all' ? '폴더를 누르면 안의 할 일과 노트가 보여요.' : EMPTY.notes)]));
   });
   renderDetail(waiting);
 }
