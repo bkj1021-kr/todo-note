@@ -87,35 +87,54 @@ export class Vault {
   constructor(getStore, changed, failed) {
     Object.assign(this, { getStore, changed, failed });
     this.key = null;
+    this.opened = new Set(); // 연 것들: 노트는 'n:id', 폴더는 'f:이름'. 하나를 열어도 나머지는 닫혀 있습니다.
     this.plain = new Map(); // 열어 둔 동안만 메모리에 있는 원문
     this.jobs = Promise.resolve(); // 저장 순서가 뒤바뀌지 않게 한 줄로 처리
   }
-  get open() { return !!this.key; }
+  get open() { return this.opened.size > 0; }
   get doc() { return this.getStore()?.data.vault?.get('main'); }
   get canUse() { return !!this.getStore()?.putVault; }
   note(id) { return this.getStore().data.notes.get(id); }
   folderLocked(name) { return !!name && !!this.getStore()?.data.folders.get('f_' + encodeURIComponent(name))?.locked; }
   secret(n) { return !!(n.enc || n.lock || this.folderLocked(n.folder)); }
 
-  async unlock(raw) {
+  // 이 노트를 보려면 열어야 하는 것. 따로 잠근 노트는 폴더가 열려 있어도 따로 엽니다.
+  scope(id, n) { return n.lock !== 'self' && this.folderLocked(n.folder) ? 'f:' + n.folder : 'n:' + id; }
+  isOpen(id, n) { return !!this.key && this.opened.has(this.scope(id, n)); }
+  folderOpen(name) { return !this.folderLocked(name) || (!!this.key && this.opened.has('f:' + name)); }
+
+  // 비밀번호나 지문으로 얻은 열쇠를 잠시 들고 있습니다. 이것만으로는 아무것도 열리지 않습니다.
+  async hold(raw) {
     await this.jobs;
-    this.key = await aes(raw, ['encrypt', 'decrypt']);
+    this.key ||= await aes(raw, ['encrypt', 'decrypt']);
+  }
+  async openScope(scope) {
+    this.opened.add(scope);
     await this.settle();
     this.changed();
   }
-  lock() { this.key = null; this.plain.clear(); }
+  // 닫혀 있는 노트의 원문을 지우고, 열어 둔 것이 없으면 열쇠도 버립니다.
+  release(closing = []) {
+    for (const s of closing) this.opened.delete(s);
+    if (!this.opened.size) this.key = null;
+    for (const id of this.plain.keys()) { const n = this.note(id); if (!n || !this.isOpen(id, n)) this.plain.delete(id); }
+  }
+  lock() { this.key = null; this.opened.clear(); this.plain.clear(); }
+  // 폴더를 열어 보던 노트가 폴더 밖으로 나가도 계속 열려 있게 합니다.
+  keepOpen(ids) { for (const id of ids) { const n = this.note(id); if (n && this.secret(n) && this.isOpen(id, n)) this.opened.add('n:' + id); } }
 
   // 화면에 보여 줄 모습. 닫혀 있거나 아직 못 푼 노트는 hidden
   see(id, n) {
     if (!n || !this.secret(n)) return n;
-    const p = this.key && this.plain.get(id);
+    const open = this.isOpen(id, n), p = open && this.plain.get(id);
     if (p && !p.bad) return { ...n, title: p.title, body: p.body, secret: true };
-    if (this.key && !n.enc) return { ...n, secret: true };
-    return { ...n, title: '', body: '', secret: true, hidden: true, bad: !!p?.bad };
+    if (open && !n.enc) return { ...n, secret: true };
+    return { ...n, title: '', body: '', secret: true, hidden: true, bad: !!(p && p.bad) };
   }
 
   // 서버에서 온 새 내용을 풀고, 잠겨야 하는데 원문으로 남은 글은 다시 잠급니다.
-  settle() {
+  // 열어 둔 노트와 ids만 풉니다.
+  settle(ids = []) {
     const store = this.getStore(), key = this.key;
     if (!key) return Promise.resolve();
     const waits = [];
@@ -127,6 +146,7 @@ export class Vault {
         if (this.folderLocked(n.folder) && (n.title || n.body)) waits.push(this.write(id, { title: n.title, body: n.body }));
         continue;
       }
+      if (!ids.includes(id) && !this.isOpen(id, n)) continue;
       const stray = n.body || n.title !== COVER;
       if (p && p.iv === n.enc.iv && (p.bad || !stray)) continue;
       // 내가 방금 저장한 글의 이전 모습이 잠시 돌아온 경우
@@ -201,7 +221,7 @@ export class Vault {
   // 잠금을 없애고 원문으로 되돌립니다. 풀지 못한 노트가 있으면 아무것도 바꾸지 않습니다.
   async unlockNotes(ids, change = {}, extra = []) {
     const store = this.getStore(), key = this.key;
-    await this.jobs; await this.settle(); await this.jobs;
+    await this.jobs; await this.settle(ids); await this.jobs;
     if (this.getStore() !== store || !key || this.key !== key) throw new Error('closed');
     const list = ids.map(id => [id, this.note(id), this.plain.get(id)]).filter(([, n]) => n && this.secret(n));
     if (list.some(([, n, p]) => n.enc && (!p || p.bad || p.loading))) throw new Error('unreadable');
