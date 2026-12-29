@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "login": "firebase login",
-    "deploy": "firebase deploy"
+    "deploy": "firebase deploy",
+    "app": "node tools/release-app.mjs"
   },
   "devDependencies": {
     "firebase-tools": "^16.0.1"

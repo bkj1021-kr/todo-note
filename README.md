@@ -75,6 +75,12 @@ Chrome에서 앱 주소를 열고, 메뉴에서 같은 Google 계정으로 로�
 5. `ANDROID_HOME` 에 Android SDK 경로를 지정하고 `android` 폴더에서 `./gradlew assembleRelease` 를 실행합니다.
 6. `android/app/build/outputs/apk/release/app-release.apk` 를 폰에 설치하고 로그인한 뒤 위젯을 추가합니다.
 
+### 폰에서 알림으로 업데이트받기
+Firebase App Distribution을 쓰면 파일을 폰으로 옮기지 않아도 됩니다. Firebase 콘솔의 App Distribution에서 별칭이 `me` 인 테스터 그룹을 만들고 자기 이메일을 넣습니다. 그다음부터는 `android/app/build.gradle` 의 `versionCode` 를 올리고 실행합니다.
+```
+npm run app -- "바뀐 점"
+```
+
 ## 코드를 고친 뒤 다시 배포
 ```
 npm run deploy
